@@ -1,0 +1,45 @@
+[A] Noeud A (vols & portes) - connexion a B (port 5002) et C (port 5003) ...
+[A] Connecte. Pool de 3 threads W1..W3 pour l'allocation des portes.
+
+==================================================
+MODE SURCHARGE : 300 vols, rafale simultanee (4 threads injecteurs) + pannes de portes en rafale
+==================================================
+Portes : 329 (dont 12 HS au depart). Evenements envoyes sans journal ...
+300 decisions recues en 303.4 ms
+
+==================================================
+TABLEAU COMPARATIF : SURCHARGE
+==================================================
+ Critere                                        | SURCHARGE                     
+ -----------------------------------------------+--------------------------------
+ Vols / messages applicatifs                    | 300 / 2700                    
+ Portes HS (initiales + pannes en rafale)       | 12 + 11                       
+ Duree totale (ms)                              | 303.4                         
+ Debit (vols/s)                                 | 989                           
+ Evenement -> decision moy / p95 / max (ms)     | 150.80 / 287.45 / 298.42      
+   URGENT moy / max (ms) (nb)                   | 51.54 / 101.20 (100)          
+   WARNING moy / max (ms) (nb)                  | 104.25 / 121.79 (19)          
+   NORMAL moy / max (ms) (nb)                   | 210.52 / 298.42 (181)         
+ Echeances URGENT tenues (< 50 ms)              | 48 / 100                      
+ Echeances WARNING tenues (< 100 ms)            | 1 / 19                        
+ Echeances NORMAL tenues (< 200 ms)             | 81 / 181                      
+ Mutex portes : acquisitions / contentions      | 312 / 6                       
+ Semaphore portes : refus (aucune porte libre)  | 0                             
+ Semaphore bus : attentes / attente moy (ms)    | 298 / 0.916                   
+ Attente dans la file de travaux A moy / max    | 0.012 / 1.229                 
+ Latence A>B moy / max (ms)                     | 9.62 / 18.39                  
+ Latence C>D moy / max (ms) (file d'attente D)  | 0.02 / 0.12                   
+ Inference IA moy / max (ms)                    | 0.048 / 0.304                 
+ Messages perdus (decisions manquantes)         | 0                             
+ Portes attribuees deux fois                    | 0                             
+ Incoherences de porte (table / vols)           | 0                             
+ Invariant : semaphore = portes libres          | OK                            
+
+ SURCHARGE : les vols URGENT sont traites 4.1 fois plus vite que les NORMAL (moyenne 51.54 ms contre 210.52 ms).
+ Priorite intelligente != garantie : sous surcharge des echeances NORMAL (voire URGENT) peuvent etre manquees.
+
+===== ETAT FINAL NOEUD A =====
+  decisions finales recues : 300
+  incoherences de porte    : 0
+  messages envoyes / recus : 600 / 600
+  (verifications 0 double attribution / 0 incoherence : voir le tableau ci-dessus)

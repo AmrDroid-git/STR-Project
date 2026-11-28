@@ -1,0 +1,11 @@
+[D] Noeud D (passagers) - connexion a C (port 5003) ...
+[D] Connecte a C. 3 threads agents, semaphore compteur : 2 bus. En attente d'ordres.
+
+===== ETAT FINAL NOEUD D =====
+  groupes pris en charge   : 100 (2687 passagers)
+  decisions finales recues : 100
+  incoherences             : 0
+  semaphore bus (compteur 2) : 100 acquisitions, 91 attentes (contention)
+  attente moy / max pour un bus : 0.917 / 1.742 ms
+  invariant : semaphore = 2, bus libres = 2 -> OK
+  messages envoyes / recus : 100 / 200

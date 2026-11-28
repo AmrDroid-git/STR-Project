@@ -1,0 +1,13 @@
+[D] Noeud D (passagers) - connexion a C (port 5003) ...
+[D] Connecte a C. 3 threads agents, semaphore compteur : 2 bus. En attente d'ordres.
+[  +63.092 ms] D <- C  DECISION_FINALE id=C5    vol=TU701 niveau=URGENT risque=99.4 % porte=G15 pax=35 (lat 0.089 ms)
+             D : ETAT TU701 -> URGENT, risque 99.4 %, G15, pax 35 : COHERENT
+
+===== ETAT FINAL NOEUD D =====
+  groupes pris en charge   : 1 (35 passagers)
+  decisions finales recues : 1
+  incoherences             : 0
+  semaphore bus (compteur 2) : 1 acquisitions, 0 attentes (contention)
+  attente moy / max pour un bus : 0.000 / 0.000 ms
+  invariant : semaphore = 2, bus libres = 2 -> OK
+  messages envoyes / recus : 1 / 2

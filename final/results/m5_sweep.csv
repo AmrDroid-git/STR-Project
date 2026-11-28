@@ -1,0 +1,14 @@
+etude,parametre,U,RM_rates,RM_jobs,DM_rates,DM_jobs,EDF_rates,EDF_jobs
+balayage_C3,15,0.750,1,21,0,21,0,21
+balayage_C3,20,0.800,1,21,0,21,0,21
+balayage_C3,25,0.850,1,21,0,21,0,21
+balayage_C3,30,0.900,1,21,0,21,0,21
+balayage_C3,35,0.950,1,21,0,21,0,21
+balayage_C3,40,1.000,2,21,1,21,0,21
+balayage_C3,45,1.050,3,21,2,21,2,21
+balayage_C3,50,1.100,3,21,2,21,5,21
+balayage_T5,50,0.900,1,21,0,21,0,21
+balayage_T5,40,0.925,5,22,0,22,0,22
+balayage_T5,25,1.000,1,25,1,25,0,25
+balayage_T5,20,1.050,2,27,2,27,2,27
+balayage_T5,10,1.300,2,37,2,37,22,37

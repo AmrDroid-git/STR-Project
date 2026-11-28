@@ -1,0 +1,13 @@
+[C] Ordonnanceur (hub) en ecoute sur le port 5003 : attente de A, B et D ...
+[C] Noeud D connecte
+[C] Noeud B connecte
+[C] Noeud A connecte
+[C] Reseau pret. POLITIQUE : fifo. Seuils : URGENT >= 70 % (50 ms), WARNING >= 40 % (100 ms), NORMAL (200 ms).
+[C] Fenetre : 4 vols traites en meme temps.
+
+===== ETAT FINAL NOEUD C (politique fifo) =====
+  vols recus : 150 | decisions diffusees : 150 | non termines : 0
+  repartition : 50 URGENT, 9 WARNING, 91 NORMAL | file prete max : 136 vols
+  echeances manquees (mesure C, jusqu'a l'emission de la decision) :
+    URGENT 36/50 (>50 ms) | WARNING 1/9 (>100 ms) | NORMAL 0/91 (>200 ms)
+  messages envoyes / recus : 750 / 450

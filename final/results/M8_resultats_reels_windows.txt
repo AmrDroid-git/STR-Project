@@ -1,0 +1,168 @@
+======================================================================
+MILESTONE 8 - COMPLETE QUICK SUMMARY (YOUR REAL WINDOWS RUNS)
+======================================================================
+
+1. VERDICT: IS MILESTONE 8 COMPLETE AND WORKING?
+----------------------------------------------------------------------
+YES - 100% SUCCESS ON WINDOWS.
+Milestone 8 brings every part of the project together into one
+end-to-end distributed real-time demonstration:
+  - 4 independent OS processes (3 C executables + 1 Python AI server)
+  - Real POSIX multi-threading (`pthread`) across nodes A and D
+  - Real synchronization (`sem_t` counting semaphores + `pthread_mutex_t`)
+  - Real trained AI model (`modele_correspondance.joblib` in RAM)
+  - Priority scheduling in node C (`ia`, `edf`, `fifo`)
+  - Total per full run (`tout`): 171 flights, 1,542 messages sent =
+    1,542 received (0 lost), 0 double-booked gates, 0 incoherences.
+
+
+2. ARCHITECTURE & PROTECTED RESOURCES (WHAT M8 ADDS)
+----------------------------------------------------------------------
+  - Node A (`node_a_vols.exe`) :
+      * Event threads (`T_vol`, `T_porte`, `T_file`, `T_ia`) waking up
+        at logical times 10h05, 10h06, 10h07, 10h08.
+      * Worker pool (`W1..W3`) allocating gates in parallel.
+      * 4 burst injector threads + gate failure thread in overload mode.
+      * PROTECTED RESOURCE 1 (Gate table):
+          `sem_libres` (counting semaphore = free gates) + `m_portes`
+          (mutex). Rule: non-blocking `sem_trywait` first, then mutex
+          -> zero deadlocks, invariant `sem_libres == free gates` always OK.
+
+  - Node B (`node_b_ia.py`) :
+      * Keeps a live context per flight (`RETARD_VOL` -> `PORTE_HS` ->
+        `FILE_PAX` -> `EVAL_RISQUE`) and runs `modele_correspondance.joblib`
+        in RAM (~0.07 ms average inference).
+
+  - Node C (`node_c_sched.exe`) :
+      * Central decision hub. Classifies flights (`URGENT >= 70%`,
+        deadline `50 ms`; `WARNING >= 40%`, `100 ms`; `NORMAL`, `200 ms`),
+        dispatches A and D in parallel (`MAX_EN_COURS = 4`), and
+        broadcasts `DECISION_FINALE` to all nodes.
+
+  - Node D (`node_d_passagers.exe`) :
+      * 3 agent threads (`W1..W3`) escorting connecting passengers.
+      * PROTECTED RESOURCE 2 (Shuttle buses):
+          `sem_bus` (counting semaphore = 2 buses) + `m_bus` (mutex).
+          When both buses are busy, a 3rd agent blocks on `sem_wait()`.
+
+
+3. CONCURRENCY PROOF (WITHOUT vs. WITH SYNCHRONIZATION)
+----------------------------------------------------------------------
+Test: 2 threads request a gate at the exact same instant (`G12` broken,
+`G15` and `G18` free), repeated 200 times:
+  - WITHOUT synchronization   : 198 to 200 double-booking conflicts / 200
+  - WITH semaphore + mutex  : 0 conflicts / 200
+  => Proves that real race conditions happen and are completely prevented.
+
+
+4. MODE 1: SCENARIO TU701 (10h05 TO 10h08 TIMELINE)
+----------------------------------------------------------------------
+Setup: 1 simulated minute = 20 ms real time. `G12` is initially assigned
+to TU701; `G15` and `G18` are free.
+
+Your exact measured timeline (from `ia` run):
+  [10h05 |  +0.014 ms] A `T_vol`   : Sends `RETARD_VOL` (TU701 delayed
+                                     20 min, 240 pax, 35 connecting).
+  [10h06 | +20.000 ms] A `T_porte` : Locks `m_portes`, marks `G12` HS,
+                                     cancels TU701's `G12` booking, sends
+                                     `PORTE_HS` to B (new walk = 16 min).
+  [10h07 | +40.010 ms] A `T_file`  : Detects 120-pax security queue
+                                     (4 min wait), sends `FILE_PAX` to B.
+  [10h08 | +60.010 ms] A `T_ia`    : Sends `EVAL_RISQUE` to B.
+  [10h08 | +60.461 ms] B `ia`      : Runs AI inference (`0.332 ms`) ->
+                                     risk = 87.0% -> sends `RISQUE_IA` to C.
+  [10h08 | +60.801 ms] C `sched`   : Classifies TU701 as `URGENT` and
+                                     dispatches `DEMANDE_PORTE` (A) and
+                                     `PRISE_EN_CHARGE` (D) in parallel.
+  [10h08 | +62.092 ms] A `W3`      : Acquires `sem_libres` + `m_portes`,
+                                     skips broken `G12`, reserves `G15`.
+  [10h08 | +62.919 ms] D `W2`      : Acquires `sem_bus` (Bus 1), handles
+                                     35 passengers, releases bus.
+  [10h08 | +63.031 ms] C `sched`   : Broadcasts `DECISION_FINALE` to A, B, D.
+  [10h08 | +63.061 ms] A `main`    : Receives final decision -> COHERENT.
+
+Key Timing Breakdown:
+  - Total elapsed time (`10h05` -> final decision) : 63.061 ms
+      (includes 60.010 ms of simulated scenario time `10h05 -> 10h08`)
+  - TRUE SYSTEM REACTION (`10h08` -> final decision): 3.051 ms
+  - URGENT deadline (`50 ms`)                      : RESPECTED (3.051 <= 50 ms)
+
+
+5. MODE 2 & 3: NORMAL vs. SURCHARGE (OVERLOAD) — POLICY `ia`
+----------------------------------------------------------------------
+ Critere                                | NORMAL (20 vols)   | SURCHARGE (150 vols)
+ ---------------------------------------+--------------------+---------------------
+ Total messages                         | 180                | 1,350
+ Broken gates (initial + burst failures)| 2 + 0              | 12 + 11
+ Total duration / Throughput            | 478.0 ms (42 v/s)  | 152.2 ms (986 v/s)
+ End-to-end avg / p95 / max (ms)        | 2.90 / 3.04 / 3.30 | 76.42 / 144.34 / 149.54
+   URGENT avg / max (ms) (count)        | 2.92 / 3.04 (6)    | 27.89 / 52.41 (50)
+   WARNING avg / max (ms) (count)       | 2.82 / 2.82 (1)    | 58.07 / 61.44 (9)
+   NORMAL avg / max (ms) (count)        | 2.90 / 3.30 (13)   | 104.90 / 149.54 (91)
+ URGENT deadlines met (< 50 ms)         | 6 / 6 (100%)       | 47 / 50 (94%)
+ WARNING deadlines met (< 100 ms)       | 1 / 1 (100%)       | 9 / 9 (100%)
+ NORMAL deadlines met (< 200 ms)        | 13 / 13 (100%)     | 91 / 91 (100%)
+ Gate mutex: acquisitions / contentions | 20 / 0             | 162 / 2
+ Bus semaphore: waits / avg wait (ms)   | 0 / 0.000          | 148 / 0.934
+ Lost msgs / Double gates / Incoherence | 0 / 0 / 0          | 0 / 0 / 0
+ Semaphore invariant (`sem == free`)    | OK                 | OK
+
+What these numbers prove:
+  1) Normal mode has no queue buildup: every flight finishes in ~2.90 ms
+     with 0 semaphore waits.
+  2) Under overload (150 simultaneous flights + 11 live gate breakdowns),
+     average latency jumps 26.3x (to 76.42 ms) due to queueing in C, and
+     real semaphore contention appears (148 bus waits, 2 gate contentions).
+  3) AI priority scheduling works: `URGENT` flights finish 3.8x faster
+     than `NORMAL` flights (27.89 ms vs 104.90 ms).
+  4) Priority != hard guarantee: 47/50 URGENT deadlines are met, while 3
+     miss by ~2.4 ms because peak arrival exceeds system capacity.
+
+
+6. POLICY COMPARISON UNDER SURCHARGE: `ia` vs. `fifo` (150 FLIGHTS)
+----------------------------------------------------------------------
+ Metric (Surcharge - 150 flights)       | `ia` (AI Priority) | `fifo` (No AI Priority)
+ ---------------------------------------+--------------------+------------------------
+ Throughput                             | 986 vols/s         | 981 vols/s
+ URGENT avg / max response (ms)         | 27.89 / 52.41      | 76.47 / 146.64
+ URGENT deadlines met (< 50 ms)         | 47 / 50 (94%)      | 14 / 50 (28%)
+ WARNING deadlines met (< 100 ms)       | 9 / 9 (100%)       | 4 / 9 (44%)
+ NORMAL deadlines met (< 200 ms)        | 91 / 91 (100%)     | 91 / 91 (100%)
+ Lost msgs / Double gates / Incoherence | 0 / 0 / 0          | 0 / 0 / 0
+
+Key takeaway: Switching from `fifo` to `ia` cuts URGENT wait times by
+nearly 3x and saves 33 additional urgent flights from missing their
+50 ms deadline—without hurting NORMAL deadlines or losing a single message.
+
+
+7. QUICK ANSWERS FOR THE PROFESSOR'S FINAL QUESTIONS
+----------------------------------------------------------------------
+  Q1: "What is the critical task and its deadline?"
+  A1: Handling TU701 (`URGENT`, 87.0% missed-connection risk) once all
+      alerts arrive at 10h08: allocating fallback gate `G15` and
+      dispatching a shuttle bus for the 35 connecting passengers within
+      50 ms. Measured reaction time: 3.051 ms (deadline met).
+
+  Q2: "Why was this task selected before another?"
+  A2: Node C uses the `ia` policy, sorting ready tasks by highest AI
+      predicted risk first (`87.0% >= 70%` -> `URGENT`), ahead of
+      `WARNING` and `NORMAL` flights (unlike `fifo`, which ignores risk).
+
+  Q3: "Which resources are protected by semaphores?"
+  A3: (1) The gate table in Node A: counting semaphore `sem_libres`
+      (available gates) + mutex `m_portes`.
+      (2) The 2 passenger buses in Node D: counting semaphore `sem_bus`
+      (2 buses) + mutex `m_bus`.
+
+  Q4: "What happens if the number of events doubles?"
+  A4: Total duration and average queue wait roughly double (e.g., 150 ->
+      300 flights). `URGENT` flights are still served first, but more
+      deadlines are missed because total service capacity stays fixed.
+
+  Q5: "What are the system's limitations?"
+  A5: (1) Runs on a single local machine (`127.0.0.1`, shared clock);
+      (2) Windows is not a hard real-time OS (no strict WCET guarantee);
+      (3) Processing times (1 ms gate, 2 ms bus) are simulated busy-waits;
+      (4) AI priority optimizes order, not capacity—under extreme burst
+          overload, deadlines can still be missed.
+======================================================================

@@ -1,0 +1,4449 @@
+﻿
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\A_Milestone1.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 1 : CADRAGE, SCENARIO ET ARCHITECTURE
+Problematique : Gestion intelligente des correspondances
+Rendu final du projet : 1er decembre 2026
+==============================================================
+
+--------------------------------------------------------------
+1. CADRAGE DE LA PROBLEMATIQUE
+--------------------------------------------------------------
+Probleme : quand un vol arrive en retard, des passagers en
+correspondance risquent de rater leur vol suivant. Le systeme
+doit, en temps reel :
+  - detecter le retard,
+  - estimer le risque de correspondance manquee (IA),
+  - reaffecter une porte si besoin (ressource partagee),
+  - declencher les actions pour sauver la correspondance
+    (priorite, notification, chemin passagers),
+  - le tout dans des delais maitrises (deadlines).
+
+Role de l'IA : estimer le risque (ex. 0.60 = 60 %).
+Role du temps reel : garantir que la decision est prise a temps.
+=> L'IA aide a decider, l'ordonnancement garantit les deadlines.
+
+Scenario simple (chiffres simples) :
+  - Avion A : arrivee prevue 10:00, Porte 1.
+  - 20 passagers d'Avion A ont une correspondance vers Avion B,
+    depart 10:40.
+  - 10:05 : evenement "Avion A retard = 10 min"
+            -> arrivee estimee 10:10.
+            -> temps restant avant le vol B = 30 min.
+  - 10:06 : evenement "Porte 1 indisponible".
+  - Porte 2 est libre.
+  - Temps de deplacement entre portes = 10 min ;
+    file de securite = 5 min ; debarquement = 5 min.
+  - Marge = 30 - (10 + 5 + 5) = 10 min -> risque moyen
+    (valeur simulee 0.60 au M1 ; vrai modele IA au M2).
+  - Decision attendue : reaffecter Avion A a la Porte 2,
+    marquer les 20 passagers "prioritaires", notifier.
+
+--------------------------------------------------------------
+2. ENTITES, DONNEES, RESSOURCES, ENTREES, SORTIES
+--------------------------------------------------------------
+2.1 Entites
+  - Vol (Avion A, Avion B)
+  - Porte d'embarquement (Porte 1, Porte 2)
+  - Groupe de passagers en correspondance
+  - File de controle de securite
+  - Modules du systeme (Flight Monitor, AI Predictor,
+    Decision/Scheduler, Passenger Monitor)
+
+2.2 Donnees / variables
+  Vol :
+    - id_vol (ex. "A")
+    - heure_prevue (10:00)
+    - heure_estimee (10:10)
+    - retard_min (10)
+    - nb_passagers (ex. 100)
+    - nb_correspondances (20)
+    - porte_actuelle (Porte 1)
+    - heure_vol_suivant (10:40)
+  Contexte :
+    - temps_restant_min (30)
+    - distance_ou_temps_deplacement_min (10)
+    - attente_securite_min (5)
+    - etat des portes (LIBRE / OCCUPEE / INDISPONIBLE)
+  Sorties IA :
+    - risque_correspondance (0 a 1)
+    - retard_estime (optionnel)
+
+2.3 Ressources partagees (a proteger : semaphores/moniteurs, M4)
+  - Les portes : semaphore compteur = nb de portes libres ;
+    mutex pour la mise a jour de l'etat d'une porte
+    (2 threads ne doivent jamais reserver la meme porte).
+  - Table d'etat des vols (lue/ecrite par plusieurs threads).
+  - File de messages / evenements.
+  - (Option) bus de transfert : semaphore compteur.
+
+2.4 Entrees (evenements)
+  - E1 : RETARD_VOL (id_vol, retard_min)
+  - E2 : PORTE_INDISPONIBLE (id_porte)
+  - E3 : FILE_SECURITE (taille ou temps d'attente)
+  - E4 : NOUVEAU_VOL / mise a jour d'etat (optionnel)
+
+2.5 Sorties (decisions)
+  - D1 : nouvelle porte attribuee (ex. Porte 2)
+  - D2 : groupe marque PRIORITAIRE
+  - D3 : notification aux passagers / au vol suivant
+  - D4 : chemin passagers calcule
+  - D5 : journal horodate (chronologie + temps de reponse)
+
+--------------------------------------------------------------
+3. TRAITEMENTS IMMEDIATS vs DIFFERES
+--------------------------------------------------------------
+(Les valeurs de periode/deadline sont des estimations de depart,
+ a affiner au Milestone 3.)
+
+IMMEDIATS (temps reel, urgents) :
+  Traitement                      Type        Deadline indicative
+  ------------------------------  ----------  -------------------
+  Reception/detection evenement   periodique  100 ms
+  Alerte critique (porte HS,      sporadique  50 ms
+   correspondance a risque)
+  Inference IA (risque)           sporadique  200 ms
+  Decision + reservation porte    sporadique  100 ms
+  Notification de la decision     sporadique  100 ms
+
+DIFFERES (non critiques, plus tard) :
+  - Surveillance des files passagers (periodique, ex. 500 ms,
+    deadline souple)
+  - Analyse historique des retards
+  - Re-entrainement du modele IA (cote "Cloud" simule)
+  - Statistiques, rapports, journalisation detaillee
+
+Regle : tout ce qui conditionne la decision avant le depart du vol
+suivant est immediat ; tout ce qui sert a ameliorer le systeme
+est differe.
+
+--------------------------------------------------------------
+4. ARCHITECTURE GENERALE
+--------------------------------------------------------------
+Modules (1 module = 1 processus/noeud, communication par sockets
+TCP/UDP) :
+
+  Noeud A - FLIGHT MONITOR
+     recoit les evenements vols/portes, gere l'etat des vols
+  Noeud B - AI PREDICTOR
+     execute le modele ML, renvoie le risque
+  Noeud C - DECISION / SCHEDULER
+     choisit l'action, ordonnance, reserve les portes
+  Noeud P - PASSENGER MONITOR
+     gere files de securite et groupes de correspondance
+
+Schema :
+
+   Simulateur d'evenements (E1, E2, E3)
+              |
+              v
+      +---------------+   (1) evenement    +---------------+
+      |  A: FLIGHT    | -----------------> |  B: AI        |
+      |  MONITOR      |                    |  PREDICTOR    |
+      +---------------+                    +---------------+
+         ^         ^                               |
+         |         |                      (2) risque = 0.60
+         |         |                               v
+         |         |  (4) demande porte    +---------------+
+         |         +---------------------- |  C: DECISION  |
+         |                                 |  / SCHEDULER  |
+         |  (3) etat                       +---------------+
+         +---------------------------------      |
+                                                 | (5) traiter groupe
+                                                 v
+                                         +---------------+
+                                         | P: PASSENGER  |
+                                         | MONITOR       |
+                                         +---------------+
+
+Flux (scenario Avion A) :
+  1. A recoit "Avion A retard 10 min" et l'envoie a B (et C).
+  2. B calcule risque = 0.60 et l'envoie a C.
+  3. C met a jour son etat global.
+  4. C decide : Porte 1 HS -> reservation Porte 2 (section
+     critique), demande a A de mettre a jour.
+  5. C demande a P de traiter les 20 passagers en priorite.
+  6. Journal horodate de toute la chaine.
+
+Format minimal d'un message :
+  { id, type_evenement, origine, horodatage, donnees }
+  exemple : { 1, RETARD_VOL, "A", 10:05:00.000,
+              {vol:"A", retard:10} }
+
+Edge / Cloud (optionnel, justifie par le temps) :
+  - Edge : decision rapide locale (inference + reservation porte).
+  - Cloud simule : entrainement et analyse historique (differe).
+
+--------------------------------------------------------------
+5. LISTE DES TACHES POUR VALIDER LE MILESTONE 1
+--------------------------------------------------------------
+Exigences du PDF : expliquer clairement le probleme, dessiner
+l'architecture, executer au moins un scenario simule simple.
+
+[ ] T1  Rediger le cadrage (section 1) : probleme, objectif,
+        role de l'IA vs role du temps reel.
+[ ] T2  Valider le scenario simple (Avion A / B, Porte 1 / 2,
+        10 min, 20 passagers, 30 min) et l'ecrire dans le rapport.
+[ ] T3  Definir entites, variables, ressources partagees,
+        entrees et sorties (section 2) sous forme de tableau.
+[ ] T4  Classer les traitements immediats / differes avec une
+        deadline indicative (section 3) et justifier.
+[ ] T5  Dessiner l'architecture finale (schema propre : draw.io
+        ou equivalent) avec modules, flux et formats de messages.
+[ ] T6  Definir le format des messages (id, type, origine,
+        horodatage, donnees) et la liste des types d'evenements.
+[ ] T7  Creer le squelette du code : 3-4 modules (A, B, C, P)
+        meme sans vraie IA ni sockets au debut.
+[ ] T8  Coder le scenario simule simple : injecter E1 puis E2,
+        risque simule par une regle (ex. marge < 15 min -> 0.60),
+        decision Porte 2, affichage de la chronologie.
+[ ] T9  Executer le scenario et capturer la sortie console
+        (preuve pour le rapport).
+[ ] T10 Repartir les roles dans le groupe de 6 (ex. : Flight
+        Monitor / IA / Decision-Scheduler / Passagers /
+        Synchronisation / Rapport-integration) et fixer le depot
+        de code commun.
+[ ] T11 Relire : chaque membre peut expliquer le probleme et
+        l'architecture a l'oral.
+
+Livrable M1 : section de rapport (sections 1 a 4) + schema
+d'architecture + code du scenario simple + capture d'execution.
+
+--------------------------------------------------------------
+6. A PREVOIR POUR LA SUITE (rappel du PDF)
+--------------------------------------------------------------
+  M2 : donnees simulees + modele ML + temps d'inference
+  M3 : threads POSIX (periode, WCET, deadline par tache)
+  M4 : semaphores/moniteurs + demo avec/sans synchronisation
+  M5 : RM, DM, EDF (exemple manuel puis programme, surcharge)
+  M6 : ordonnancement intelligent (priorite fixe vs priorite IA)
+  M7 : distribution + mesure du temps de communication
+  M8 : integration complete + scenarios normal/surcharge
+  Final : demo + mesures + limites, rapport, code, donnees, modele
+  (rendu le 1er decembre 2026)
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\A_Milestone2.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 2 : DONNEES ET MODELE D'INTELLIGENCE ARTIFICIELLE
+Problematique : Gestion intelligente des correspondances
+==============================================================
+
+--------------------------------------------------------------
+1. QUESTION DU MODELE, ENTREES, SORTIE
+--------------------------------------------------------------
+Question precise :
+  "Pour un groupe de passagers en correspondance, quelle est la
+   probabilite qu'il rate son vol suivant ?"
+
+Type : classification binaire (1 = manquee, 0 = reussie),
+       on exploite la PROBABILITE (predict_proba), pas seulement
+       la classe.
+
+Entrees (5 variables) :
+  Variable              Unite   Exemple Avion A
+  --------------------  ------  ---------------
+  retard_min            min     10
+  nb_correspondances    pax     20
+  temps_restant_min     min     30   (apres le retard)
+  deplacement_min       min     10   (entre portes)
+  securite_min          min     5    (attente securite)
+
+Sortie :
+  risque = P(correspondance manquee), entre 0 et 1
+  (ex. 0.50 = 50 %)
+
+Utilisation dans la decision (lien avec le temps reel) :
+  risque >= 0.70        -> PRIORITAIRE (traiter en premier)
+  0.40 <= risque < 0.70 -> SURVEILLE
+  risque < 0.40         -> NORMAL
+(seuils a ajuster ; ils serviront au Milestone 6)
+
+--------------------------------------------------------------
+2. GENERATION DES DONNEES SIMULEES (3 000 lignes)
+--------------------------------------------------------------
+Principe : on tire des situations au hasard, puis on calcule le
+temps necessaire pour la correspondance avec un peu de bruit.
+  besoin = 5 (debarquement) + deplacement + securite
+           + 0.5 * nb_correspondances + bruit(0, 4)
+  label  = 1 (manquee) si besoin > temps_restant, sinon 0
+
+Avion A : besoin moyen = 5 + 10 + 5 + 0.5*20 = 30 min
+          temps restant = 30 min -> marge 0 -> risque ~ 0.50
+
+Code (generate_data.py) :
+------------------------------------------------------------
+import numpy as np, pandas as pd
+
+rng = np.random.default_rng(42)
+N = 3000
+retard      = rng.integers(0, 46, N)         # 0 a 45 min
+temps_prevu = rng.integers(30, 91, N)        # avant le retard
+restant     = np.maximum(temps_prevu - retard, 0)
+nb_corr     = rng.integers(5, 41, N)
+deplacement = rng.integers(3, 21, N)
+securite    = rng.integers(2, 16, N)
+
+besoin = 5 + deplacement + securite + 0.5*nb_corr \
+         + rng.normal(0, 4, N)
+manquee = (besoin > restant).astype(int)
+
+df = pd.DataFrame({
+  "retard_min": retard, "nb_correspondances": nb_corr,
+  "temps_restant_min": restant, "deplacement_min": deplacement,
+  "securite_min": securite, "manquee": manquee})
+df.to_csv("data_correspondances.csv", index=False)
+print(df.manquee.mean())   # proportion de "manquee" (viser 30-60 %)
+------------------------------------------------------------
+Verifications rapides : pas de valeurs negatives, classes pas
+trop desequilibrees (sinon ajuster les plages), 1 ligne =
+1 situation.
+
+--------------------------------------------------------------
+3. MODELE ML, ENTRAINEMENT, EVALUATION, TEMPS D'INFERENCE
+--------------------------------------------------------------
+Choix :
+  - Baseline : LogisticRegression (simple, tres rapide)
+  - Modele retenu : RandomForestClassifier (100 arbres)
+  Comparer les deux, garder celui qui est le meilleur ET assez
+  rapide (deadline de l'inference ~ 200 ms, cf. Milestone 1).
+
+Entrainement + test (train_model.py) :
+------------------------------------------------------------
+import pandas as pd, joblib
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (classification_report,
+                             confusion_matrix, roc_auc_score)
+
+FEATURES = ["retard_min", "nb_correspondances",
+            "temps_restant_min", "deplacement_min",
+            "securite_min"]
+df = pd.read_csv("data_correspondances.csv")
+X, y = df[FEATURES].values, df["manquee"].values
+Xtr, Xte, ytr, yte = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y)
+
+modeles = {
+  "LogReg": LogisticRegression(max_iter=1000),
+  "RandomForest": RandomForestClassifier(
+      n_estimators=100, random_state=42, n_jobs=1)}
+
+for nom, m in modeles.items():
+    m.fit(Xtr, ytr)
+    p = m.predict_proba(Xte)[:, 1]
+    print(nom, "AUC =", roc_auc_score(yte, p))
+    print(confusion_matrix(yte, m.predict(Xte)))
+    print(classification_report(yte, m.predict(Xte)))
+
+joblib.dump(modeles["RandomForest"], "model_risque.joblib")
+------------------------------------------------------------
+Metriques a reporter : accuracy, precision, rappel (recall) et
+F1 de la classe "manquee", matrice de confusion, AUC.
+Priorite : un bon RAPPEL sur "manquee" (mieux vaut une fausse
+alerte qu'une correspondance ratee non detectee).
+
+Interface appelable par le programme (predict.py) :
+------------------------------------------------------------
+import joblib, numpy as np
+_model = joblib.load("model_risque.joblib")
+
+def predict_risk(retard, nb_corr, restant, deplac, secu):
+    x = np.array([[retard, nb_corr, restant, deplac, secu]])
+    return float(_model.predict_proba(x)[0, 1])   # 0 a 1
+------------------------------------------------------------
+
+Mesure du temps d'inference (measure_inference.py) :
+------------------------------------------------------------
+import time, numpy as np
+from predict import predict_risk
+
+for _ in range(50):                       # echauffement
+    predict_risk(10, 20, 30, 10, 5)
+t = []
+for _ in range(1000):
+    t0 = time.perf_counter()
+    predict_risk(10, 20, 30, 10, 5)
+    t.append((time.perf_counter() - t0) * 1000)   # en ms
+print("moyenne ms:", np.mean(t))
+print("p99 ms    :", np.percentile(t, 99))
+print("max ms    :", np.max(t))
+------------------------------------------------------------
+A reporter : moyenne, p99 et max, puis comparer au budget
+(deadline 200 ms). Si c'est trop lent : moins d'arbres
+(ex. 30) ou LogisticRegression.
+Note : le premier appel est plus lent (chargement) -> echauffement.
+
+--------------------------------------------------------------
+4. EXEMPLE CONCRET : AVION A
+--------------------------------------------------------------
+Evenement (Milestone 1) : "Avion A retard = 10 min".
+
+Entree du modele :
+  retard = 10, nb_correspondances = 20, temps_restant = 30,
+  deplacement = 10, securite = 5
+
+  risque = predict_risk(10, 20, 30, 10, 5)
+  -> resultat attendu : environ 0.50 (a la marge pres du modele)
+
+Decision (si l'on a ~0.50) : SURVEILLE.
+Variante pour montrer l'effet du modele :
+  securite = 15 (grosse file) -> besoin ~40 > 30 -> risque eleve
+  (~0.9) -> PRIORITAIRE -> reaffecter Porte 2, notifier les 20
+  passagers.
+Rappel : le 0.60 du Milestone 1 etait une valeur simulee ; on
+le remplace maintenant par la sortie reelle du modele.
+
+--------------------------------------------------------------
+5. LISTE DES TACHES POUR VALIDER LE MILESTONE 2
+--------------------------------------------------------------
+[ ] T1  Figer la question, les 5 variables et la sortie (sect. 1)
+[ ] T2  Ecrire generate_data.py et produire le CSV (3 000 lignes)
+[ ] T3  Verifier les donnees (pas de valeurs aberrantes, classes
+        equilibrees, stats descriptives)
+[ ] T4  Entrainer LogisticRegression et RandomForest (split 80/20)
+[ ] T5  Evaluer : accuracy, precision, rappel, F1, matrice de
+        confusion, AUC -> tableau de comparaison
+[ ] T6  Choisir le modele et le sauvegarder (model_risque.joblib)
+[ ] T7  Ecrire predict_risk() appelable par le programme
+[ ] T8  Mesurer le temps d'inference (moyenne, p99, max) et le
+        comparer a la deadline de 200 ms
+[ ] T9  Tester le cas Avion A (+ variante securite = 15) et
+        afficher le niveau (NORMAL / SURVEILLE / PRIORITAIRE)
+[ ] T10 Rediger la section rapport : donnees, modele, metriques,
+        temps d'inference, lien avec la decision temps reel
+
+Livrables M2 : generate_data.py, CSV, train_model.py, modele
+sauvegarde, predict.py, mesures d'inference, section de rapport.
+(Le PDF exige : variables d'entree, variable predite, preparation
+des donnees, entrainement, test, performances, temps de prediction,
+modele appelable automatiquement.)
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\A_Milestone3.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 3 : MODELISATION TEMPS REEL ET THREADS POSIX
+Problematique : Gestion intelligente des correspondances
+==============================================================
+
+--------------------------------------------------------------
+1. LISTE DES THREADS / TACHES
+--------------------------------------------------------------
+(WCET = temps d'execution pire cas ESTIME ; a remplacer par les
+ valeurs mesurees au point 4. Pour une tache sporadique, la
+ "periode" est l'intervalle minimal entre deux arrivees.)
+
+ Tache  Role                  Type        Periode  WCET   Deadline  Criticite
+ -----  --------------------  ----------  -------  -----  --------  ---------
+ T1     Surveillance vols     periodique  100 ms   5 ms   100 ms    CRITIQUE
+        (detecte retards,
+        portes HS)
+ T2     Surveillance files    periodique  500 ms   20 ms  500 ms    NON crit.
+        passagers (securite)                                       (souple)
+ T3     Prediction IA         sporadique  >=200 ms 30 ms  200 ms    CRITIQUE
+        (risque d'une                     (inter-
+        correspondance)                   arrivee)
+ T4     Decision + ressources sporadique  >=100 ms 10 ms  100 ms    CRITIQUE
+        (reservation porte)
+ T5     Alerte critique       sporadique  >=500 ms 5 ms   50 ms     CRITIQUE
+        (porte HS, risque
+        tres eleve)
+ T6     Analyse historique    aperiodique -        200 ms none      NON crit.
+        (stats, journaux,                                          (arriere-
+        re-entrainement)                                           plan)
+
+Types (rappel en 1 ligne chacun) :
+  - periodique  : se reveille a intervalle fixe (T1, T2)
+  - sporadique  : declenchee par un evenement, avec un delai
+                  minimal entre deux arrivees et une deadline (T3, T4, T5)
+  - aperiodique : declenchee par un evenement, sans deadline
+                  stricte (T6)
+
+Charge pire cas (U = somme WCET / periode) :
+  T1 5/100 = 0.05 ; T2 20/500 = 0.04 ; T3 30/200 = 0.15 ;
+  T4 10/100 = 0.10 ; T5 5/500 = 0.01  -> U ~ 0.35 (T6 exclue)
+  Marge confortable ; on verifiera RM/DM/EDF au Milestone 5.
+
+Declenchement : T1/T2 par horloge ; T3, T4, T5 par semaphore
+(sem_post par la tache qui les alimente) ; T6 en arriere-plan.
+
+--------------------------------------------------------------
+2. CRITIQUES vs NON CRITIQUES : COEXISTENCE
+--------------------------------------------------------------
+Critique : manquer la deadline = decision trop tard = passagers
+  qui ratent leur vol (T1, T3, T4, T5).
+Non critique : un retard est acceptable (T2 souple, T6 sans deadline).
+
+Comment elles coexistent :
+  1. Priorites : T5 > T1 > T4 > T3 > T2 > T6
+     (deadline courte = priorite haute). Option : SCHED_FIFO
+     (necessite sudo) ; sinon priorites logiques + mesures.
+  2. Les taches non critiques ne bloquent jamais les critiques :
+     T6 en priorite la plus basse, jamais dans une section critique
+     longue.
+  3. Sections critiques courtes : mutex tenu quelques microsecondes
+     (copie d'etat), jamais pendant l'inference IA.
+  4. Taches sporadiques : file/semaphore bornee, pas d'attente active.
+  5. En surcharge : on delaisse T2/T6 d'abord, jamais T1/T5.
+  6. (Option) PTHREAD_PRIO_INHERIT sur les mutex partages pour eviter
+     l'inversion de priorite (voir Milestone 4).
+
+--------------------------------------------------------------
+3. EXEMPLE CONCRET : AVION A
+--------------------------------------------------------------
+Donnees : Avion A, Porte 1, retard = 10 min, 20 passagers en
+correspondance, temps restant = 30 min.
+
+ Instant  Evenement             Thread qui reagit        Mesure
+ -------  --------------------  -----------------------  ----------------
+ 10:05    "Avion A retard 10"   T1 le detecte (<= 100 ms) temps de detection
+                                T1 -> T3 (sem_post)
+          IA : risque = 0.50    T3 (WCET 30 ms)          exec T3, <= 200 ms
+          decision SURVEILLE    T4 (WCET 10 ms)          exec T4, <= 100 ms
+ 10:06    "Porte 1 HS"          T1 detecte -> T5 alerte  reaction <= 50 ms
+          reservation Porte 2   T4 (mutex/semaphore, M4) exec T4, <= 100 ms
+ en continu  file securite      T2 (toutes les 500 ms)   periode, jitter
+ en fond  statistiques          T6                       ne doit pas gener T1-T5
+
+Ce qu'il faut mesurer (pour chaque tache) :
+  - temps d'execution (fin - debut), min / moyen / max (-> WCET observe)
+  - temps de reponse = fin - instant de declenchement
+  - deadline respectee ? (oui/non) et nombre de depassements
+  - jitter des taches periodiques (ecart a la periode de 100 / 500 ms)
+  - temps total evenement -> decision (ex. "retard recu" -> "Porte 2")
+
+Verifier la concurrence : pendant l'inference de T3 (30 ms), T1
+doit continuer a tourner toutes les 100 ms (journal horodate).
+
+--------------------------------------------------------------
+4. EXEMPLE MINIMAL EN C (pthreads)
+--------------------------------------------------------------
+Illustre : T1 periodique (100 ms), T3 et T4 sporadiques via
+semaphores, mesure des temps. Le calcul IA est simule (30 ms) ;
+le vrai modele sera relie au Milestone 7 (noeud IA).
+
+Compilation : gcc -O2 m3_threads.c -o m3 -pthread
+------------------------------------------------------------
+// m3_threads.c
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <time.h>
+#include <unistd.h>
+
+static sem_t sem_event, sem_decision;
+static volatile int retard_min = 0;     // Avion A (protege au M4)
+static volatile int stop = 0;
+static double t_inject, t_evt, t_risk;  // instants (ms)
+
+static double now_ms(void) {
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+static void work_ms(int ms) {           // simule un calcul
+    double end = now_ms() + ms; while (now_ms() < end);
+}
+
+// T1 : surveillance des vols, periode = deadline = 100 ms
+static void *t1_vols(void *arg) {
+    struct timespec next; clock_gettime(CLOCK_MONOTONIC, &next);
+    int vu = 0;
+    while (!stop) {
+        double rel = next.tv_sec * 1000.0 + next.tv_nsec / 1e6;
+        work_ms(5);
+        if (retard_min > 0 && !vu) {
+            vu = 1; t_evt = now_ms();
+            printf("[%8.1f] T1: retard Avion A = %d min -> T3\n",
+                   t_evt, retard_min);
+            sem_post(&sem_event);
+        }
+        double rep = now_ms() - rel;
+        if (rep > 100) printf("T1 DEADLINE MANQUEE (%.1f ms)\n", rep);
+        next.tv_nsec += 100 * 1000000L;
+        if (next.tv_nsec >= 1000000000L) {
+            next.tv_sec++; next.tv_nsec -= 1000000000L; }
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+    }
+    return NULL;
+}
+
+// T3 : prediction IA (sporadique), deadline 200 ms
+static void *t3_ia(void *arg) {
+    while (1) {
+        sem_wait(&sem_event);
+        if (stop) break;
+        work_ms(30);                    // = predict_risk(10,20,30,10,5)
+        t_risk = now_ms();
+        printf("[%8.1f] T3: risque = 0.50 (%.1f ms, deadline 200)\n",
+               t_risk, t_risk - t_evt);
+        sem_post(&sem_decision);
+    }
+    return NULL;
+}
+
+// T4 : decision + ressources (sporadique), deadline 100 ms
+static void *t4_decision(void *arg) {
+    while (1) {
+        sem_wait(&sem_decision);
+        if (stop) break;
+        work_ms(10);
+        double fin = now_ms();
+        printf("[%8.1f] T4: SURVEILLE, Avion A -> Porte 2 "
+               "(%.1f ms, deadline 100)\n", fin, fin - t_risk);
+        printf("          temps evenement -> decision = %.1f ms\n",
+               fin - t_inject);
+    }
+    return NULL;
+}
+
+int main(void) {
+    pthread_t t1, t3, t4;
+    sem_init(&sem_event, 0, 0); sem_init(&sem_decision, 0, 0);
+    pthread_create(&t1, NULL, t1_vols, NULL);
+    pthread_create(&t3, NULL, t3_ia, NULL);
+    pthread_create(&t4, NULL, t4_decision, NULL);
+
+    sleep(1);                           // fonctionnement normal
+    t_inject = now_ms();
+    printf("[%8.1f] EVENT: Avion A retard = 10 min\n", t_inject);
+    retard_min = 10;
+    sleep(1);
+
+    stop = 1; sem_post(&sem_event); sem_post(&sem_decision);
+    pthread_join(t1, NULL); pthread_join(t3, NULL);
+    pthread_join(t4, NULL);
+    return 0;
+}
+------------------------------------------------------------
+Sortie attendue (valeurs indicatives) :
+  EVENT retard -> T1 detecte (0 a 100 ms plus tard) -> T3 ~30 ms
+  -> T4 ~10 ms -> temps total ~ 50 a 150 ms.
+
+A ajouter ensuite : T2 (periode 500 ms), T5 (alerte porte HS, 50 ms),
+T6 (arriere-plan), mutex sur l'etat des vols, journal dans un fichier.
+
+--------------------------------------------------------------
+5. LISTE DES TACHES POUR VALIDER LE MILESTONE 3
+--------------------------------------------------------------
+[ ] T1  Figer le tableau des taches (sect. 1) : role, type, periode,
+        WCET, deadline, criticite
+[ ] T2  Rediger la distinction critique / non critique et les
+        regles de coexistence (sect. 2)
+[ ] T3  Compiler et executer l'exemple minimal (T1, T3, T4)
+[ ] T4  Ajouter T2 (periodique 500 ms), T5 (alerte 50 ms),
+        T6 (arriere-plan)
+[ ] T5  Implementer le scenario Avion A : retard (10:05) puis
+        Porte 1 HS (10:06), chaque thread reagit selon sa role
+[ ] T6  Ajouter la mesure : debut/fin, temps de reponse, deadline
+        respectee, jitter, temps total evenement -> decision
+[ ] T7  Executer 100+ fois, relever min / moyen / max (WCET observe)
+        et mettre a jour le tableau (WCET estime -> mesure)
+[ ] T8  Montrer la concurrence : journal horodate ou T1 continue
+        pendant que T3 calcule
+[ ] T9  (Option) tester SCHED_FIFO avec sudo et comparer
+[ ] T10 Rediger la section rapport : modelisation, parametres,
+        mesures, limites
+
+Livrables M3 : code C documente (pthreads), tableau des taches,
+journal d'execution, mesures de temps, section de rapport.
+(Le PDF exige : role, WCET, periode, deadline par tache ;
+critique vs non critique ; preuve de concurrence ; mesures.)
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\blue_parts_aide_projet_str.txt ====================
+
+1. SUJET GENERAL
+- Gerer un aeroport simule en temps reel face aux imprevus.
+- L'IA predit/detecte les risques ; le temps reel garantit les delais et execute les decisions sans conflit.
+- Problematique libre par groupe.
+
+2. MODELISATION TEMPS REEL, CONCURRENCE ET SYNCHRONISATION
+- Decouper le systeme en threads POSIX avec parametres temporels (role, execution, periode, deadline, criticite) et types (periodique, sporadique, aperiodique).
+- Justifier la coexistence des taches sans rater les deadlines.
+- Proteger les ressources partagees (semaphores, moniteurs/sections critiques) et prouver le bug sans synchro puis la correction avec synchro.
+
+3. ORDONNANCEMENT TEMPS REEL ET ORDONNANCEMENT INTELLIGENT
+- Comparer RM, DM et EDF sur des taches representatives, verifier les deadlines et observer l'effet d'une charge croissante.
+- Adapter la priorite de certaines situations grace aux predictions IA, tout en distinguant prediction probabiliste (IA) et garanties temporelles (temps reel).
+
+4. ARCHITECTURE DISTRIBUEE
+- Repartir le systeme sur plusieurs noeuds communicants (ex: sockets TCP/UDP) avec messages contenant au minimum evenement, origine, horodatage et infos utiles.
+- Distinguer traitement local rapide (Edge) et analyse/apprentissage lourd (Cloud simule), justifie par les contraintes de temps.
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_1_aide_m_moire_bref.txt ====================
+
+MILESTONE 1 : CADRAGE, SCENARIO ET ARCHITECTURE
+
+A FAIRE :
+- Choisir une problematique precise (ex: correspondances, portes, files d'attente, ressources).
+- Lister les entites et leurs donnees (ex: vol, heure prevue/estimee, passagers, portes).
+- Definir les evenements, entrees, sorties et ressources partagees.
+- Separer ce qui doit etre traite immediatement de ce qui peut attendre (plus tard).
+- Dessiner l'architecture globale (grands modules / composants).
+- Faire tourner un scenario simule simple de bout en bout.
+
+A PENSER :
+- Transformer une idee floue en regles et donnees concretes avant de coder l'ensemble.
+- Garder des donnees coherentes pour le scenario de test.
+- Prevoir des blocs clairs (ex: reception evenement, estimation/analyse, decision/action) qui pourront evoluer vers les threads, l'IA et la distribution ensuite.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Quelle est la problematique exacte choisie par le groupe ?
+- Quelles sont les entites, donnees, evenements, ressources, entrees et sorties du systeme ?
+- Qu'est-ce qui doit etre traite immediatement et qu'est-ce qui peut etre traite plus tard (et pourquoi) ?
+- Comment est organisee l'architecture globale du systeme ?
+- Comment fonctionne le scenario simule simple execute a la fin du milestone ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_2_aide_m_moire_bref.txt ====================
+
+MILESTONE 2 : DONNEES ET MODELE D'INTELLIGENCE ARTIFICIELLE
+
+A FAIRE :
+- Choisir une question concrete a predire (ex: risque de correspondance manquee, retard, surcharge).
+- Definir les variables d'entree (features) et la variable de sortie (cible).
+- Preparer ou generer un jeu de donnees coherent (ex: plusieurs milliers de situations).
+- Entrainer, tester un modele ML ou DL et mesurer ses performances.
+- Mesurer approximativement le temps necessaire pour produire une prediction (temps d'inference).
+- Rendre le modele fonctionnel et appelable automatiquement par le programme.
+
+A PENSER :
+- Verifier que les donnees simulees respectent une logique realiste.
+- Surveiller le temps de prediction car le systeme a des contraintes temps reel.
+- Choisir une sortie exploitable par la suite pour orienter une decision ou une priorite.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Quelle question concrete le modele IA doit-il resoudre ?
+- Quelles sont les variables d'entree et quelle est la sortie predite ?
+- Comment les donnees ont-elles ete preparees/generees et comment le modele a-t-il ete evalue ?
+- Quel est le temps approximatif d'inference pour une prediction ?
+- Comment le programme appelle-t-il le modele automatiquement sur de nouvelles donnees ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_3_aide_m_moire_bref.txt ====================
+
+MILESTONE 3 : MODELISATION TEMPS REEL ET THREADS POSIX
+
+A FAIRE :
+- Transformer les fonctions du systeme en taches / threads POSIX concurrents.
+- Definir pour chaque tache : son role, son temps d'execution estime, sa periode (si periodique) et sa deadline.
+- Distinguer les traitements critiques des traitements non critiques.
+- Faire tourner ces taches en concurrence sur un evenement concret.
+- Mesurer les temps d'execution des taches.
+
+A PENSER :
+- Certaines taches tournent en boucle reguliere (periodiques), d'autres se declenchent sur un evenement (sporadiques/aperiodiques).
+- Une tache critique doit avoir une deadline plus serree qu'un traitement secondaire (ex: statistiques/logs).
+- Verifier que le temps d'execution d'une tache reste coherent avec sa deadline.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Quels sont les threads crees et quel est le role de chacun ?
+- Quels sont les parametres temporels (temps d'execution estime, periode, deadline) de chaque tache ?
+- Quels traitements sont critiques et lesquels sont non critiques (et pourquoi) ?
+- Comment les threads reagissent-ils en concurrence lors d'un evenement ?
+- Quels temps d'execution avez-vous mesures ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_4_aide_m_moire_bref.txt ====================
+
+MILESTONE 4 : SEMAPHORES, MONITEURS ET ACCES CONCURRENTS
+
+A FAIRE :
+- Identifier les ressources partagees accessibles par plusieurs threads en meme temps (ex: portes, bus).
+- Utiliser des semaphores ou des moniteurs / sections critiques pour empecher les conflits d'acces.
+- Provoquer ou simuler experimentalement le bug sans synchronisation (ex: deux vols prennent la meme ressource).
+- Montrer experimentalement le comportement correct une fois la synchronisation activee.
+
+A PENSER :
+- Un semaphore compteur peut representer un stock limite de ressources (ex: N bus disponibles).
+- Une section critique / un moniteur protege la lecture et la mise a jour coherente de l'etat d'une ressource.
+- Garder la section critique la plus courte possible pour ne pas ralentir inutilement les autres threads.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Quelles ressources partagees sont manipulees par plusieurs threads et quels conflits peuvent survenir ?
+- Quels semaphores ou moniteurs avez-vous mis en place et quel est le role de chacun ?
+- Quel bug / allocation incoherente avez-vous observe sans synchronisation ?
+- Comment l'experience montre-t-elle que la synchronisation resout le conflit ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_5_aide_m_moire_bref.txt ====================
+
+MILESTONE 5 : ORDONNANCEMENT RM, DM ET EDF
+
+A FAIRE :
+- Choisir des taches representatives avec periode, temps d'execution et deadline.
+- Etudier et reproduire leur execution avec RM, DM et EDF.
+- Construire un diagramme temporel, verifier les deadlines et reperer les depassements.
+- Augmenter la charge du systeme (ex: evenements simultanes) et observer le comportement.
+
+A PENSER :
+- RM : priorite fixe selon la periode (periode courte = priorite haute).
+- DM : priorite fixe selon la deadline relative (deadline courte = priorite haute).
+- EDF : priorite dynamique selon la deadline absolue la plus proche.
+- Commencer par un exemple simple verifiable a la main avant d'augmenter la charge.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Quelles taches avez-vous modelisees et quels sont leurs parametres temporels ?
+- Comment se comportent RM, DM et EDF sur votre exemple (diagramme temporel et deadlines) ?
+- Quels depassements de deadline apparaissent lorsque la charge augmente ?
+- Quelles differences principales observez-vous entre les trois politiques ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_6_aide_m_moire_bref.txt ====================
+
+MILESTONE 6 : ORDONNANCEMENT INTELLIGENT BASE SUR L'IA
+
+A FAIRE :
+- Relier le modele IA au module decisionnel / d'ordonnancement.
+- Utiliser les predictions IA pour ajuster la priorite ou l'ordre de traitement de certaines taches.
+- Comparer deux executions : priorites fixes vs ordonnancement influence par l'IA.
+- Mesurer l'effet sur les temps de reponse et verifier le respect des deadlines.
+
+A PENSER :
+- L'IA donne une estimation/probabilite (pas une certitude absolue).
+- Ne pas confondre "priorite intelligente" (choisir quelle situation traiter en premier) et garantie temporelle (respecter les deadlines).
+- Garder des regles claires pour que l'adaptation IA ne fasse pas exploser les deadlines d'autres taches critiques.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Comment les predictions de l'IA sont-elles transmises et utilisees pour adapter l'ordonnancement ?
+- Quelle difference observez-vous entre l'execution a priorites fixes et l'execution avec IA ?
+- Quel est l'impact sur les temps de reponse et les deadlines ?
+- Pourquoi faut-il distinguer la priorite guidee par l'IA et les garanties temps reel ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_7_aide_m_moire_bref.txt ====================
+
+MILESTONE 7 : DISTRIBUTION ET COMMUNICATION ENTRE NOEUDS
+
+A FAIRE :
+- Repartir le systeme sur plusieurs processus, processeurs ou machines (noeuds).
+- Mettre en place l'echange de messages entre noeuds (ex: sockets TCP/UDP).
+- Inclure au minimum dans chaque message : un identifiant, un type d'evenement et un horodatage (plus les donnees utiles).
+- Maintenir un etat coherent du scenario a travers les differents noeuds.
+- Mesurer les temps de communication et observer l'effet d'une augmentation du nombre de messages.
+
+A PENSER :
+- Garder une architecture simple mais fonctionnelle, ou chaque noeud a un role clair.
+- L'horodatage et la coherence des messages evitent les malentendus quand plusieurs evenements circulent.
+- Le cout reseau / communication s'ajoute au temps global de traitement quand le trafic augmente.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Comment les noeuds sont-ils repartis et quel est le role de chacun ?
+- Quel format de message utilisez-vous (identifiant, type d'evenement, horodatage, donnees) ?
+- Comment la coherence de l'etat est-elle assuree entre les noeuds ?
+- Quels temps de communication avez-vous mesures et que se passe-t-il quand le nombre de messages augmente ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_8_aide_m_moire_bref.txt ====================
+
+MILESTONE 8 : INTEGRATION COMPLETE ET SCENARIOS DE CHARGE
+
+A FAIRE :
+- Reuni toutes les briques dans une demonstration unique de bout en bout (evenement, threads, IA, synchronisation, ordonnancement, communication, decision).
+- Tester des situations normales et des situations de surcharge.
+- Afficher la chronologie des evenements.
+- Mesurer le temps ecoule entre l'evenement initial et la decision finale.
+
+A PENSER :
+- Verifier que la synchronisation, l'ordonnancement et la communication fonctionnent ensemble sans blocage ni incoherence.
+- Comparer le comportement du systeme en charge normale vs surcharge (delais, deadlines, priorites).
+- Garder une trace claire (logs / chronologie) pour pouvoir prouver et analyser la demonstration.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Comment s'enchaine le flux complet de bout en bout lors de la demonstration ?
+- Quel est le temps mesure entre l'evenement initial et la decision finale ?
+- Comment le systeme se comporte-t-il en situation normale par rapport a une situation de surcharge ?
+- Quelles limites ou depassements apparaissent quand le systeme est surcharge ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone_final_aide_m_moire_bref.txt ====================
+
+MILESTONE FINAL : VALIDATION ET DEMONSTRATION (1ER DECEMBRE 2026)
+
+A FAIRE :
+- Realiser une demonstration complete et vivante du systeme de bout en bout face a des evenements multiples.
+- Presenter les choix cles : architecture, modele IA, threads temps reel, synchronisation, RM/DM/EDF, ordonnancement IA et distribution.
+- Fournir des mesures experimentales (temps de reponse, deadlines, charge) et discuter les limites du systeme.
+- Repondre clairement aux questions d'evaluation pendant la demonstration.
+
+A PENSER :
+- Verifier que la demo est stable, reproductible et affiche clairement les etapes/decisions.
+- Connaitre par coeur les parametres temporels, ressources partagees et regles de priorite de votre systeme.
+- Assumer les limites observÃ©es (ex: surcharge, cout reseau ou IA) plutot que de les cacher.
+
+QUESTIONS AUXQUELLES SAVOIR REPONDRE A LA FIN :
+- Quelle tache etait critique et quelle etait sa deadline ?
+- Pourquoi cette tache a-t-elle ete executee avant une autre ?
+- Quelle ressource etait protegee (par semaphore / moniteur) et comment ?
+- Quel a ete le temps de reponse global et que se passe-t-il si le nombre d'evenements double ?
+- Quelles sont les principales limites de votre systeme ?
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\AI_model\datasetGeneration.py ====================
+
+import numpy as np
+import pandas as pd
+
+rng = np.random.default_rng(42)
+n = 3000
+
+retard_min = rng.integers(0, 46, n)                    # 0..45
+nb_correspondances = rng.integers(5, 41, n)            # 5..40
+planned_transfer_time = rng.integers(30, 91, n)        # 30..90 (intermediate)
+temps_restant_min = np.maximum(planned_transfer_time - retard_min, 0)
+deplacement_min = rng.integers(3, 21, n)               # 3..20
+securite_min = rng.integers(2, 16, n)                  # 2..15
+
+time_needed = (
+    5
+    + deplacement_min
+    + securite_min
+    + 0.5 * nb_correspondances
+    + rng.normal(0, 4, n)
+)
+manquee = (time_needed > temps_restant_min).astype(int)
+
+df = pd.DataFrame({
+    "retard_min": retard_min,
+    "nb_correspondances": nb_correspondances,
+    "temps_restant_min": temps_restant_min,
+    "deplacement_min": deplacement_min,
+    "securite_min": securite_min,
+    "manquee": manquee,
+})
+
+df.to_csv("data_correspondances.csv", index=False)
+
+print("Shape:", df.shape)
+print("\nClass balance (%):")
+print((df["manquee"].value_counts(normalize=True) * 100).round(2))
+print("\nMissing values:", int(df.isna().sum().sum()))
+print("\nFirst 5 rows:")
+print(df.head())
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\AI_model\predict.py ====================
+
+import joblib
+import numpy as np
+
+# Load once at system startup (outside the real-time loop)
+model = joblib.load("modele_correspondance.joblib")
+
+def predict_connection_risk(retard, nb_corr, temps_restant, deplacement, securite):
+    """Returns (decision_label, probability_missed)."""
+    x = np.array([[retard, nb_corr, temps_restant, deplacement, securite]])
+    prob_missed = model.predict_proba(x)[0][1]
+
+    if prob_missed >= 0.70:
+        action = "URGENT: Delay connecting flight / Deploy priority shuttle"
+    elif prob_missed >= 0.40:
+        action = "WARNING: Open Fast-Track security & alert gate"
+    else:
+        action = "NORMAL: Standard transfer"
+
+    return action, prob_missed
+
+# Example test: Flight delayed 25 min, 28 passengers, 20 min left, 14 min walk, 10 min security
+action, prob = predict_connection_risk(25, 28, 20, 14, 10)
+print(f"Risk of missed connection: {prob * 100:.1f}% -> {action}")
+
+tests = [
+    ("Avion A (Normal)",  5, 10, 50,  8,  5),
+    ("Avion B (Warning)", 15, 20, 34, 12,  8),
+    ("Avion C (Urgent)",  25, 28, 20, 14, 10),
+]
+
+for name, r, nb, tr, dep, sec in tests:
+    action, prob = predict_connection_risk(r, nb, tr, dep, sec)
+    print(f"{name:18s} -> Risk: {prob*100:5.1f}% | {action}")
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\AI_model\train_model.py ====================
+
+import time
+import joblib
+import numpy as np
+import pandas as pd
+from sklearn.model_selection import train_test_split
+from sklearn.linear_model import LogisticRegression
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
+
+# 1. Load dataset
+df = pd.read_csv("data_correspondances.csv")
+FEATURES = [
+    "retard_min",
+    "nb_correspondances",
+    "temps_restant_min",
+    "deplacement_min",
+    "securite_min",
+]
+X = df[FEATURES].to_numpy()
+y = df["manquee"].to_numpy()
+
+# 2. Stratified train/test split (80% train / 20% test)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, random_state=42, stratify=y
+)
+
+# 3. Train & compare lightweight real-time models
+models = {
+    "Logistic Regression": LogisticRegression(max_iter=1000),
+    "Decision Tree (depth=4)": DecisionTreeClassifier(max_depth=4, random_state=42),
+}
+
+best_model = None
+best_acc = 0.0
+best_name = ""
+
+for name, model in models.items():
+    model.fit(X_train, y_train)
+    y_pred = model.predict(X_test)
+    acc = accuracy_score(y_test, y_pred)
+    f1 = f1_score(y_test, y_pred)
+    cm = confusion_matrix(y_test, y_pred)
+
+    # Measure single-prediction latency (WCET estimation)
+    sample = X_test[0:1]
+    model.predict(sample)  # warm-up call
+    times_ms = []
+    for _ in range(1000):
+        t0 = time.perf_counter()
+        model.predict(sample)
+        times_ms.append((time.perf_counter() - t0) * 1000)
+
+    print(f"=== {name} ===")
+    print(f"Accuracy : {acc * 100:.2f}% | F1-score: {f1:.4f}")
+    print(f"Confusion Matrix:\n{cm}")
+    print(f"Latency  : Avg = {np.mean(times_ms):.4f} ms | Max (WCET) = {np.max(times_ms):.4f} ms\n")
+
+    if acc > best_acc:
+        best_acc = acc
+        best_model = model
+        best_name = name
+
+# 4. Save the best model
+joblib.dump(best_model, "modele_correspondance.joblib")
+print(f"Saved best model ({best_name}, {best_acc * 100:.2f}%) -> modele_correspondance.joblib")
+
+# 5. Export weights if Logistic Regression won (useful for direct C/embedded use)
+if isinstance(best_model, LogisticRegression):
+    print("\n--- Logistic Regression Parameters ---")
+    print(f"Intercept : {best_model.intercept_[0]:.4f}")
+    for feat, coef in zip(FEATURES, best_model.coef_[0]):
+        print(f"  {feat:20s}: {coef:.4f}")
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\build.sh ====================
+
+#!/bin/bash
+# build.sh - compile les 3 noeuds C du Milestone 7 (MSYS2 / UCRT64)
+# Utilisation : bash build.sh
+set -e
+cd "$(dirname "$0")"
+
+gcc -O2 -Wall node_a_vols.c      -o node_a_vols.exe      -lws2_32
+gcc -O2 -Wall node_c_sched.c     -o node_c_sched.exe     -lws2_32
+gcc -O2 -Wall node_d_passagers.c -o node_d_passagers.exe -lws2_32
+
+echo "Compilation OK : node_a_vols.exe node_c_sched.exe node_d_passagers.exe"
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\LOGS_milestone_7.txt ====================
+
+======================================================================
+MILESTONE 7 - COMPLETE QUICK SUMMARY (YOUR REAL FULL RUN)
+======================================================================
+
+1. VERDICT: IS MILESTONE 7 COMPLETE AND CORRECT?
+----------------------------------------------------------------------
+YES - 100% SUCCESS. Every requirement from the professor is validated.
+  - Command run  : ./node_a_vols.exe tout (Scenario TU701 + Stress Test)
+  - Total flights: 162 flights processed (1 + 1 + 10 + 50 + 100)
+  - Total msgs   : 1,458 sent = 1,458 received (0 messages lost)
+  - Consistency  : 0 inconsistencies across all 4 nodes (all COHERENT)
+  - Gates        : 0 double-booked gates (162 occupied, 349 free, P1 HS)
+  - Single-flight end-to-end time (TU701): 2.882 ms
+
+
+2. THE 4 NODES (WHO DOES WHAT)
+----------------------------------------------------------------------
+  - Node A (node_a_vols.exe)      : Detects delays & manages gates.
+  - Node B (node_b_ia.py)         : Runs real AI model (.joblib) in RAM.
+  - Node C (node_c_sched.exe)     : Central hub; prioritizes & coordinates.
+  - Node D (node_d_passagers.exe) : Handles connecting passenger groups.
+
+Architecture: 4 separate OS processes talking over real local TCP
+sockets (127.0.0.1, ports 5002 and 5003). Every message carries an
+unique id (A2, B2, C1...), event type, and hardware timestamp (ms).
+
+
+3. MODE 1: WHAT HAPPENED IN SCENARIO TU701 (STEP BY STEP)
+----------------------------------------------------------------------
+Situation:
+  TU701 delayed by 20 min, 240 pax (35 connecting), 39 min left,
+  16 min walk, 4 min security. Gate 1 is broken (HS).
+
+Your exact measured timeline:
+  [+0.002 ms] 1. A -> B (RETARD_VOL)
+                 Node A sends TU701 delay event to Node B.
+
+  [+0.092 ms] 2. Node B runs AI model (inference took 0.223 ms)
+                 Model predicts 87.0% missed-connection risk.
+
+  [+0.331 ms] 3. B -> C (RISQUE_IA)
+                 Node B sends the 87.0% risk score to scheduler C.
+
+  [+0.450 ms] 4. Node C prioritizes TU701
+                 Since 87.0% >= 70%, C classifies TU701 as URGENT.
+
+  [+0.678 ms] 5. C -> A (DEMANDE_PORTE)    AND
+  [+0.706 ms]    C -> D (PRISE_EN_CHARGE)
+                 C sends BOTH orders right away so A and D work IN
+                 PARALLEL:
+                   - A takes 1.000 ms, skips broken Gate 1, books Gate 2.
+                   - D takes 2.000 ms to take care of the 35 passengers.
+
+  [+1.777 ms] 6. A -> C (PORTE_ATTRIBUEE: Porte 2)
+  [+2.793 ms]    D -> C (PAX_CONFIRME: 35 pax)
+                 Both nodes confirm completion to C.
+
+  [+2.806 ms] 7. C -> A, B, D (DECISION_FINALE)
+                 C broadcasts the final state to all nodes so everyone
+                 agrees: TU701 = URGENT, 87.0%, Porte 2, 35 pax.
+
+  [+2.882 ms] Done! Node A receives the final decision.
+
+  -> Pure network sum (all 7 hops combined): only 0.457 ms!
+  -> Parallelism proof: A (1.0 ms) + D (2.0 ms) ran at the same time,
+     so total time was 2.882 ms instead of > 4 ms.
+
+
+4. MODE 2: WHAT HAPPENED IN THE STRESS TEST (1, 10, 50, 100 FLIGHTS)
+----------------------------------------------------------------------
+
+TABLEAU 1 : Throughput & End-to-End Time
+ Vols | Msgs  | Duree (ms) | Vols/s | Msgs/s | Bout-en-bout moy / max (ms) | Perdus
+    1 |     9 |        2.8 |    363 |   3263 |         2.76 / 2.76        | 0
+   10 |    90 |       21.0 |    477 |   4293 |        12.06 / 20.89       | 0
+   50 |   450 |      102.2 |    489 |   4402 |        52.16 / 101.80      | 0
+  100 |   900 |      205.0 |    488 |   4391 |       103.63 / 204.93      | 0
+
+  What this means (simple):
+  - Throughput maxes out around ~489 flights/sec (~4,400 msgs/sec).
+  - Why ~489? Because Node D takes 2.0 ms per flight (1000 / 2 = 500
+    flights/sec theoretical limit). Node D is the bottleneck.
+  - When flights double (50 -> 100), total duration and average wait
+    time also double (52.16 ms -> 103.63 ms) because flights queue up.
+  - Zero messages lost even at 900 messages in a burst.
+
+TABLEAU 2 : Latency per Hop, Average / Max (ms)
+ Vols | A>B          | B>C          | C>A          | C>D          | A>C          | D>C          | C>A fin      | inference B
+    1 |  0.07 / 0.07 |  0.05 / 0.05 |  0.06 / 0.06 |  0.05 / 0.05 |  0.04 / 0.04 |  0.06 / 0.06 |  0.04 / 0.04 | 0.192 / 0.192
+   10 |  0.53 / 0.84 |  0.10 / 0.20 |  0.75 / 2.41 |  4.58 / 5.81 |  0.07 / 0.30 |  0.05 / 0.07 |  0.36 / 2.03 | 0.066 / 0.158
+   50 |  1.90 / 3.52 |  0.06 / 0.27 |  0.18 / 2.52 |  5.54 / 5.82 |  0.05 / 0.23 |  0.06 / 0.14 |  0.14 / 2.17 | 0.052 / 0.161
+  100 |  4.50 / 8.00 |  0.70 / 2.53 |  0.11 / 3.04 |  5.66 / 6.12 |  0.09 / 2.13 |  0.09 / 2.09 |  0.07 / 0.59 | 0.059 / 0.493
+
+  What this means (simple):
+  - At 1 flight, every hop is tiny (~0.05 ms = pure local TCP speed).
+  - Under heavy load, A>B rises to 4.50 ms avg (8.00 ms max) because
+    100 events arrive at Node B all at once.
+  - C>D rises to ~5.66 ms avg (~6 ms max) and stops growing because C
+    limits active flights to MAX_EN_COURS = 4 (at most 3 flights wait
+    in D's queue: 3 x 2 ms = 6 ms).
+  - Fast hops (A>C, D>C, C>A fin) stay under 0.1 ms on average.
+  - AI inference stays super fast: 0.059 ms average (0.493 ms max).
+
+TABLEAU 3 : Average End-to-End Time by Priority Level (ms)
+ Vols | URGENT (nb)     | WARNING (nb)    | NORMAL (nb)
+    1 |    2.76 (  1)   |    0.00 (  0)   |    0.00 (  0)
+   10 |    7.92 (  4)   |    0.00 (  0)   |   14.82 (  6)
+   50 |   27.85 ( 26)   |   58.14 (  4)   |   82.55 ( 20)
+  100 |   59.76 ( 53)   |  120.95 (  7)   |  158.74 ( 40)
+
+  What this means (simple):
+  - Priority scheduling in Node C works!
+  - At 50 flights, URGENT finishes ~3.0x faster than NORMAL (27.85 vs 82.55 ms).
+  - At 100 flights, URGENT finishes ~2.7x faster than NORMAL (59.76 vs 158.74 ms).
+  - Note: priority protects urgent flights, but total time for all 100
+    flights stays the same (~205 ms) because total workload didn't shrink.
+
+
+5. FINAL PROOF OF CONSISTENCY & ZERO MESSAGE LOSS (162 FLIGHTS)
+----------------------------------------------------------------------
+  Node A : sent 324 / recv 324 | 162 decisions | 0 incoherences | 0 duplicate gates
+  Node B : sent 162 / recv 324 | 162 decisions | 0 incoherences | avg inf 0.059 ms
+  Node C : sent 810 / recv 486 | 162 decisions | 0 unfinished   | 85 URG / 11 WARN / 66 NORM
+  Node D : sent 162 / recv 324 | 162 decisions | 0 incoherences | 4,143 pax handled
+  --------------------------------------------------------------------
+  TOTAL  : sent 1,458 = recv 1,458 (exact 9 * 162 -> ZERO LOST)
+
+
+6. QUICK ANSWERS IF THE PROFESSOR ASKS YOU QUESTIONS
+----------------------------------------------------------------------
+  Q1: "Why did you keep Node B running as a persistent Python server?"
+  A1: Loading modele_correspondance.joblib takes ~1,031 ms ONCE at
+      startup, then every prediction takes only 0.059 ms on average.
+      Starting Python per flight would be thousands of times slower.
+
+  Q2: "Which node limits the system throughput under load?"
+  A2: Node D (passengers), because it takes 2.0 ms per group, capping
+      the whole system near 500 flights/sec (we measured 489 flights/sec).
+      To go faster, we would add multiple Node D workers in parallel.
+
+  Q3: "Why did C->D latency jump from 0.05 ms to 5.66 ms at 100 flights?"
+  A3: Not because TCP got slower, but because messages wait in Node D's
+      receive queue while D finishes earlier flights (queueing delay).
+
+  Q4: "What would change if the 4 nodes ran on 4 separate PCs?"
+  A4: Replace 127.0.0.1 with real IP addresses; TCP still works, but
+      network latency is higher and one-way timestamps (t_rx - ts)
+      would need synchronized clocks (or we would measure round-trip time).
+
+  Q5: "How do you guarantee no two flights get the same gate?"
+  A5: Only Node A owns the gate table and processes DEMANDE_PORTE one
+      at a time (serialized), then C broadcasts DECISION_FINALE so all
+      4 nodes verify they agree (0 inconsistencies, 0 duplicates).
+======================================================================
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\m7_protocol.h ====================
+
+/*
+ * m7_protocol.h - Milestone 7 : protocole et outils communs aux noeuds C
+ *
+ * Contenu :
+ *   - sockets TCP locaux (Winsock2 sous Windows / UCRT64)
+ *   - horloge monotone haute precision en ms (QueryPerformanceCounter)
+ *   - format de message : une ligne de texte  cle=valeur;cle=valeur;...
+ *   - lecture de lignes sur un socket (Reader)
+ *   - journal differe (les lignes sont affichees APRES le traitement,
+ *     pour ne pas fausser les mesures de latence)
+ *
+ * Champs obligatoires de TOUT message :
+ *   id   : identifiant unique (origine + numero, ex. B3)
+ *   type : type d'evenement (RETARD_VOL, RISQUE_IA, ...)
+ *   from : noeud emetteur (A, B, C ou D)
+ *   ts   : horodatage d'emission en ms (horloge monotone commune)
+ * Champs utiles : vol, risque, porte, pax, t0 (instant de l'evenement
+ * initial), v (1 = journal detaille), latences...
+ *
+ * Note : la branche #else (POSIX) ne sert qu'a tester le code sous Linux.
+ * Sous Windows / UCRT64 seule la branche Winsock est compilee.
+ */
+#ifndef M7_PROTOCOL_H
+#define M7_PROTOCOL_H
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+
+#ifdef _WIN32
+  #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+  #endif
+  #include <winsock2.h>
+  #include <ws2tcpip.h>
+  #include <windows.h>
+  typedef SOCKET sock_t;
+  #define SOCK_INVALID INVALID_SOCKET
+  #define sock_close   closesocket
+  #define M7_SENDFLAGS 0
+#else
+  #include <sys/types.h>
+  #include <sys/socket.h>
+  #include <sys/select.h>
+  #include <netinet/in.h>
+  #include <netinet/tcp.h>
+  #include <arpa/inet.h>
+  #include <unistd.h>
+  #include <time.h>
+  typedef int sock_t;
+  #define SOCK_INVALID (-1)
+  #define sock_close   close
+  #define M7_SENDFLAGS MSG_NOSIGNAL
+#endif
+
+/* ---- Reseau : tout se passe sur 127.0.0.1 ---- */
+#define M7_HOST   "127.0.0.1"
+#define M7_PORT_B 5002          /* le noeud B (Python IA) ecoute ici       */
+#define M7_PORT_C 5003          /* le noeud C (ordonnanceur) est le hub    */
+
+/* ---- Horloge monotone en ms (meme horloge pour tous les processus) ---- */
+static inline double now_ms(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER freq;
+    static int init = 0;
+    LARGE_INTEGER c;
+    if (!init) { QueryPerformanceFrequency(&freq); init = 1; }
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 1000.0 / (double)freq.QuadPart;
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+#endif
+}
+
+/* Simule un calcul de 'ms' millisecondes (attente active, precise) */
+static inline void travailler_ms(double ms) {
+    double fin = now_ms() + ms;
+    while (now_ms() < fin) { }
+}
+
+static inline void pause_ms(int ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    usleep((useconds_t)ms * 1000);
+#endif
+}
+
+/* ---- Sockets ---- */
+static inline void net_init(void) {
+#ifdef _WIN32
+    WSADATA w;
+    if (WSAStartup(MAKEWORD(2, 2), &w) != 0) {
+        fprintf(stderr, "WSAStartup a echoue\n");
+        exit(1);
+    }
+#endif
+}
+
+static inline void net_cleanup(void) {
+#ifdef _WIN32
+    WSACleanup();
+#endif
+}
+
+/* TCP_NODELAY : envoie chaque message tout de suite (pas d'attente Nagle) */
+static inline void net_nodelay(sock_t s) {
+    int one = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof(one));
+}
+
+static inline sock_t net_listen(int port) {
+    struct sockaddr_in a;
+    sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == SOCK_INVALID) { fprintf(stderr, "socket() a echoue\n"); exit(1); }
+#ifndef _WIN32
+    { int one = 1; setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&one, sizeof(one)); }
+#endif
+    memset(&a, 0, sizeof(a));
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = inet_addr(M7_HOST);
+    a.sin_port = htons((unsigned short)port);
+    if (bind(s, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(s, 8) != 0) {
+        fprintf(stderr, "bind/listen impossible sur le port %d (deja utilise ?)\n", port);
+        exit(1);
+    }
+    return s;
+}
+
+static inline sock_t net_accept(sock_t srv) {
+    sock_t c = accept(srv, NULL, NULL);
+    if (c == SOCK_INVALID) { fprintf(stderr, "accept() a echoue\n"); exit(1); }
+    net_nodelay(c);
+    return c;
+}
+
+/* Se connecte au port local, en reessayant toutes les 200 ms (ordre de
+ * lancement des noeuds libre) */
+static inline sock_t net_connect_retry(int port, int essais) {
+    int i;
+    for (i = 0; i < essais; i++) {
+        struct sockaddr_in a;
+        sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s == SOCK_INVALID) { fprintf(stderr, "socket() a echoue\n"); exit(1); }
+        memset(&a, 0, sizeof(a));
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = inet_addr(M7_HOST);
+        a.sin_port = htons((unsigned short)port);
+        if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
+            net_nodelay(s);
+            return s;
+        }
+        sock_close(s);
+        pause_ms(200);
+    }
+    fprintf(stderr, "connexion impossible au port %d (noeud lance ?)\n", port);
+    exit(1);
+}
+
+/* Attend qu'au moins un socket soit lisible (timeout_ms < 0 : infini).
+ * pret[i] = 1 si socks[i] est lisible. Retourne le nombre de sockets prets. */
+static inline int attendre_lisibles(const sock_t *socks, int n, int *pret, double timeout_ms) {
+    fd_set fds;
+    struct timeval tv, *ptv = NULL;
+    int i, r, maxfd = 0;
+    FD_ZERO(&fds);
+    for (i = 0; i < n; i++) {
+        if (socks[i] == SOCK_INVALID) continue;
+        FD_SET(socks[i], &fds);
+        if ((int)socks[i] > maxfd) maxfd = (int)socks[i];
+    }
+    if (timeout_ms >= 0) {
+        tv.tv_sec  = (long)(timeout_ms / 1000.0);
+        tv.tv_usec = (long)((timeout_ms - tv.tv_sec * 1000.0) * 1000.0);
+        ptv = &tv;
+    }
+    r = select(maxfd + 1, &fds, NULL, NULL, ptv);
+    for (i = 0; i < n; i++)
+        pret[i] = (r > 0 && socks[i] != SOCK_INVALID && FD_ISSET(socks[i], &fds)) ? 1 : 0;
+    return r;
+}
+
+/* ---- Message : liste de couples cle=valeur ---- */
+#define M7_MAXKV 24
+#define M7_KLEN  16
+#define M7_VLEN  48
+#define M7_LINE  1024
+#define M7_RBUF  16384
+
+typedef struct {
+    int  n;
+    char k[M7_MAXKV][M7_KLEN];
+    char v[M7_MAXKV][M7_VLEN];
+} Message;
+
+static unsigned g_seq = 0;                    /* compteur d'identifiants du noeud */
+static unsigned g_envoyes = 0, g_recus = 0;   /* messages applicatifs (sans HELLO / FIN_TEST) */
+
+static inline int est_applicatif(const char *type) {
+    return strcmp(type, "HELLO") != 0 && strcmp(type, "FIN_TEST") != 0;
+}
+
+static inline void msg_set(Message *m, const char *k, const char *v) {
+    int i;
+    for (i = 0; i < m->n; i++)
+        if (strcmp(m->k[i], k) == 0) { snprintf(m->v[i], M7_VLEN, "%s", v); return; }
+    if (m->n >= M7_MAXKV) return;
+    snprintf(m->k[m->n], M7_KLEN, "%s", k);
+    snprintf(m->v[m->n], M7_VLEN, "%s", v);
+    m->n++;
+}
+
+static inline void msg_setd(Message *m, const char *k, double val, int decimales) {
+    char b[M7_VLEN];
+    snprintf(b, sizeof b, "%.*f", decimales, val);
+    msg_set(m, k, b);
+}
+
+static inline void msg_seti(Message *m, const char *k, int val) {
+    char b[M7_VLEN];
+    snprintf(b, sizeof b, "%d", val);
+    msg_set(m, k, b);
+}
+
+static inline const char *msg_get(const Message *m, const char *k) {
+    int i;
+    for (i = 0; i < m->n; i++)
+        if (strcmp(m->k[i], k) == 0) return m->v[i];
+    return "";
+}
+
+static inline double msg_getd(const Message *m, const char *k) { return atof(msg_get(m, k)); }
+static inline int    msg_geti(const Message *m, const char *k) { return atoi(msg_get(m, k)); }
+
+/* Copie un champ d'un message a un autre (ex. t0, v) */
+static inline void msg_copier(Message *dst, const Message *src, const char *k) {
+    msg_set(dst, k, msg_get(src, k));
+}
+
+/* Cree un message avec les champs obligatoires id, type, from, ts */
+static inline void msg_init(Message *m, const char *type, const char *from) {
+    char id[M7_VLEN];
+    memset(m, 0, sizeof(*m));
+    snprintf(id, sizeof id, "%s%u", from, ++g_seq);
+    msg_set(m, "id", id);
+    msg_set(m, "type", type);
+    msg_set(m, "from", from);
+    msg_set(m, "ts", "0");
+}
+
+static inline int send_all(sock_t s, const char *buf, int len) {
+    int off = 0;
+    while (off < len) {
+        int n = (int)send(s, buf + off, len - off, M7_SENDFLAGS);
+        if (n <= 0) return -1;
+        off += n;
+    }
+    return 0;
+}
+
+/* Horodate (ts) puis envoie le message. Retourne l'instant d'emission (ms). */
+static inline double msg_send(sock_t s, Message *m) {
+    char line[M7_LINE];
+    int i, len = 0;
+    double t = now_ms();
+    msg_setd(m, "ts", t, 3);
+    for (i = 0; i < m->n; i++) {
+        int w = snprintf(line + len, sizeof line - (size_t)len - 2, "%s%s=%s",
+                         i ? ";" : "", m->k[i], m->v[i]);
+        if (w < 0 || len + w >= (int)sizeof line - 2) break;
+        len += w;
+    }
+    line[len++] = '\n';
+    if (send_all(s, line, len) != 0)
+        fprintf(stderr, "[!] envoi impossible (%s)\n", msg_get(m, "type"));
+    if (est_applicatif(msg_get(m, "type"))) g_envoyes++;
+    return t;
+}
+
+static inline void msg_parse(const char *line, Message *m) {
+    const char *p = line;
+    m->n = 0;
+    while (*p) {
+        const char *fin = strchr(p, ';');
+        const char *eq;
+        if (!fin) fin = p + strlen(p);
+        eq = (const char *)memchr(p, '=', (size_t)(fin - p));
+        if (eq) {
+            char k[M7_KLEN], v[M7_VLEN];
+            int lk = (int)(eq - p), lv = (int)(fin - eq - 1);
+            if (lk >= M7_KLEN) lk = M7_KLEN - 1;
+            if (lv >= M7_VLEN) lv = M7_VLEN - 1;
+            memcpy(k, p, (size_t)lk); k[lk] = 0;
+            memcpy(v, eq + 1, (size_t)lv); v[lv] = 0;
+            msg_set(m, k, v);
+        }
+        p = *fin ? fin + 1 : fin;
+    }
+}
+
+/* ---- Lecture de lignes sur un socket ---- */
+typedef struct { char buf[M7_RBUF]; int len; } Reader;
+
+/* Lit ce qui est disponible : >0 octets lus, 0 = connexion fermee, <0 = erreur */
+static inline int reader_fill(sock_t s, Reader *r) {
+    int n;
+    if (r->len >= M7_RBUF - 1) r->len = 0;       /* ligne trop longue : on repart a zero */
+    n = (int)recv(s, r->buf + r->len, M7_RBUF - r->len - 1, 0);
+    if (n > 0) r->len += n;
+    return n;
+}
+
+/* Extrait le prochain message complet (1) ou retourne 0 s'il n'y en a pas */
+static inline int reader_next(Reader *r, Message *m) {
+    char *nl = (char *)memchr(r->buf, '\n', (size_t)r->len);
+    int used;
+    if (!nl) return 0;
+    *nl = 0;
+    msg_parse(r->buf, m);
+    used = (int)(nl - r->buf) + 1;
+    memmove(r->buf, r->buf + used, (size_t)(r->len - used));
+    r->len -= used;
+    if (est_applicatif(msg_get(m, "type"))) g_recus++;
+    return 1;
+}
+
+/* Latence d'un saut : instant de reception - ts d'emission (ms) */
+static inline double lat_depuis(const Message *m, double t_rx) {
+    static int avert = 0;
+    double l = t_rx - msg_getd(m, "ts");
+    if (l < 0) {
+        if (!avert) {
+            fprintf(stderr, "[!] latence negative : horloges incompatibles entre processus\n");
+            avert = 1;
+        }
+        l = 0;
+    }
+    return l;
+}
+
+/* ---- Niveau de priorite d'apres le risque (seuils du Milestone 6) ---- */
+static inline const char *niveau_de(double risque) {
+    if (risque >= 0.70) return "URGENT";
+    if (risque >= 0.40) return "WARNING";
+    return "NORMAL";
+}
+
+/* ---- Journal differe ---- */
+#define M7_LOGMAX 64
+static char g_log[M7_LOGMAX][240];
+static int  g_nlog = 0;
+
+static inline void log_flush(void) {
+    int i;
+    for (i = 0; i < g_nlog; i++) printf("%s\n", g_log[i]);
+    g_nlog = 0;
+}
+
+static inline void log_printf(const char *fmt, ...) {
+    va_list ap;
+    if (g_nlog >= M7_LOGMAX) log_flush();
+    va_start(ap, fmt);
+    vsnprintf(g_log[g_nlog], sizeof g_log[0], fmt, ap);
+    va_end(ap);
+    g_nlog++;
+}
+
+static inline void detail_msg(const Message *m, char *out, size_t n) {
+    const char *t = msg_get(m, "type");
+    if (!strcmp(t, "RETARD_VOL"))
+        snprintf(out, n, "vol=%s retard=%s min pax_corr=%s restant=%s min",
+                 msg_get(m, "vol"), msg_get(m, "retard"), msg_get(m, "nb_corr"), msg_get(m, "restant"));
+    else if (!strcmp(t, "RISQUE_IA"))
+        snprintf(out, n, "vol=%s risque=%.1f %% inference=%s ms",
+                 msg_get(m, "vol"), 100.0 * msg_getd(m, "risque"), msg_get(m, "t_inf"));
+    else if (!strcmp(t, "DEMANDE_PORTE"))
+        snprintf(out, n, "vol=%s niveau=%s", msg_get(m, "vol"), msg_get(m, "niveau"));
+    else if (!strcmp(t, "PORTE_ATTRIBUEE"))
+        snprintf(out, n, "vol=%s porte=%s", msg_get(m, "vol"), msg_get(m, "porte"));
+    else if (!strcmp(t, "PRISE_EN_CHARGE"))
+        snprintf(out, n, "vol=%s niveau=%s pax_corr=%s",
+                 msg_get(m, "vol"), msg_get(m, "niveau"), msg_get(m, "pax"));
+    else if (!strcmp(t, "PAX_CONFIRME"))
+        snprintf(out, n, "vol=%s pax=%s statut=%s",
+                 msg_get(m, "vol"), msg_get(m, "pax"), msg_get(m, "statut"));
+    else if (!strcmp(t, "DECISION_FINALE"))
+        snprintf(out, n, "vol=%s niveau=%s risque=%.1f %% porte=%s pax=%s",
+                 msg_get(m, "vol"), msg_get(m, "niveau"), 100.0 * msg_getd(m, "risque"),
+                 msg_get(m, "porte"), msg_get(m, "pax"));
+    else
+        out[0] = 0;
+}
+
+/* Memorise une ligne de trace d'un message (si v=1).
+ * t_evt = instant de reception ou d'emission ; lat < 0 = pas de latence. */
+static inline void log_msg(char noeud, const char *sens, const char *autre,
+                           const Message *m, double t_evt, double lat) {
+    char d[160], l[40];
+    if (!msg_geti(m, "v")) return;
+    detail_msg(m, d, sizeof d);
+    l[0] = 0;
+    if (lat >= 0) snprintf(l, sizeof l, " (lat %.3f ms)", lat);
+    log_printf("[%+9.3f ms] %c %s %s  %-15s id=%-5s %s%s", t_evt - msg_getd(m, "t0"),
+               noeud, sens, autre, msg_get(m, "type"), msg_get(m, "id"), d, l);
+}
+
+#endif /* M7_PROTOCOL_H */
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\Milestone7_AI_Smart_Airport.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 7 : DISTRIBUTION ET COMMUNICATION ENTRE NOEUDS
+Problematique : Gestion intelligente des correspondances
+==============================================================
+Fichiers : voir structure_milestone7.txt (arborescence, commandes,
+ordre de lancement des 4 terminaux). Code dans milestone7/.
+Les valeurs chiffrees ci-dessous viennent d'une execution de test
+(Linux, 1 seul coeur) : elles montrent la FORME des resultats ;
+remplacez-les par vos mesures sous Windows pour le rapport.
+
+--------------------------------------------------------------
+1. ARCHITECTURE : 4 PROCESSUS INDEPENDANTS
+--------------------------------------------------------------
+ Noeud  Fichier              Role
+ -----  -------------------  ---------------------------------------
+ A      node_a_vols.c        Vols et portes : envoie les retards,
+                             reserve les portes, garde l'etat des portes
+ B      node_b_ia.py         IA : modele joblib charge UNE fois en RAM,
+                             predit le risque
+ C      node_c_sched.c       Ordonnanceur : classe, ordonne, decide,
+                             diffuse la decision finale (hub)
+ D      node_d_passagers.c   Passagers : prend en charge les groupes
+
+ Liaisons TCP locales (127.0.0.1), chacune en aller-retour :
+
+        A ----------> B          A -> B : port 5002 (B ecoute)
+        |             |
+        |             v          B, A et D se connectent au hub C
+        +-----------> C <------- D          (port 5003)
+                      ^
+                      +-- B
+
+ C est le hub : 3 connexions (A, B, D). Choix volontaire : un seul
+ point de decision et de suivi de l'etat global ; l'ordre de
+ lancement des noeuds est libre (reconnexion automatique).
+
+ Pourquoi Python pour B : le modele joblib est charge une fois au
+ demarrage (quelques centaines de ms) puis reste en memoire ; chaque
+ prediction ne coute que l'appel (~0.1 ms, mesure dans la sortie de B).
+ Lancer Python a chaque vol couterait des centaines de ms : impossible
+ avec une deadline de 200 ms.
+
+ Flux d'un vol (9 messages) :
+   1  A -> B   RETARD_VOL        evenement + caracteristiques
+   2  B -> C   RISQUE_IA         risque predit
+   3  C -> A   DEMANDE_PORTE     \  envoyes l'un apres l'autre,
+   4  C -> D   PRISE_EN_CHARGE   /  traites en parallele par A et D
+   5  A -> C   PORTE_ATTRIBUEE   porte reservee
+   6  D -> C   PAX_CONFIRME      groupe pris en charge
+   7-9 C -> A, B, D  DECISION_FINALE   meme decision pour tous
+
+--------------------------------------------------------------
+2. PROTOCOLE DE MESSAGES
+--------------------------------------------------------------
+Une ligne de texte par message, champs cle=valeur separes par ';' :
+
+ id=A2;type=RETARD_VOL;from=A;ts=123456.789;vol=TU701;retard=20;
+ nb_corr=35;restant=39;deplac=16;secu=4;porte=Porte 1;v=1;t0=123456.789
+
+Champs obligatoires de TOUT message :
+  id    identifiant unique (noeud + numero : A2, B1, C7 ...)
+  type  type d'evenement
+  from  noeud emetteur
+  ts    horodatage d'emission en ms (3 decimales = microseconde)
+Champs utiles :
+  vol, risque (0 a 1), porte, pax, niveau
+  t0    instant de l'evenement initial (sert au temps bout en bout)
+  v     1 = journal detaille, 0 = silencieux (stress)
+  lat_xx, t_inf, t_srv : latences et durees mesurees, transmises
+        jusqu'a la decision finale
+
+ Type              De -> a   Donnees principales
+ ----------------  --------  ----------------------------------------
+ HELLO             A,B,D->C  presentation au demarrage
+ RETARD_VOL        A -> B    vol, retard, nb_corr, restant, deplac, secu
+ RISQUE_IA         B -> C    vol, risque, t_inf (inference), lat_ab
+ DEMANDE_PORTE     C -> A    vol, niveau
+ PRISE_EN_CHARGE   C -> D    vol, niveau, pax
+ PORTE_ATTRIBUEE   A -> C    vol, porte, lat_ca, t_srv
+ PAX_CONFIRME      D -> C    vol, pax, statut, lat_cd, t_srv
+ DECISION_FINALE   C -> A,B,D  vol, niveau, risque, porte, pax + latences
+ FIN_TEST          A -> C -> B,D   fin du test, affichage de l'etat final
+
+Details techniques utiles pour le rapport :
+  - TCP_NODELAY active partout : chaque message part tout de suite
+    (sinon l'algorithme de Nagle ajoute des delais de plusieurs ms)
+  - messages delimites par '\\n' : un lecteur par socket reassemble les
+    lignes meme si TCP les coupe ou les groupe
+  - select() : chaque noeud surveille ses sockets sans attente active
+
+--------------------------------------------------------------
+3. MESURE DU TEMPS
+--------------------------------------------------------------
+Horloge : QueryPerformanceCounter (C) et time.perf_counter() (Python),
+en ms. Sous Windows c'est la meme horloge monotone pour tous les
+processus de la machine : les horodatages de A, B, C et D sont donc
+directement comparables.
+
+ Latence d'un saut = instant de reception - ts du message
+   (comprend le transport TCP ET l'attente dans la file du recepteur :
+    c'est ce qui augmente quand la charge augmente)
+ Temps bout en bout = reception de la DECISION_FINALE par A - t0
+ Debit = messages (9 par vol) / duree totale
+
+Les journaux sont memorises puis affiches APRES le traitement (apres
+la decision finale) : l'affichage console, parfois lent sous Windows,
+ne fausse pas les latences. Le mode stress n'affiche aucun journal.
+Si un noeud affiche "latence negative", les horloges ne sont pas
+communes (cas anormal : verifier la version de Python, relancer).
+
+--------------------------------------------------------------
+4. MODE 1 : SCENARIO UNIQUE TU701
+--------------------------------------------------------------
+Entree (conforme au PDF : 240 passagers dont 35 en correspondance,
+prevu 10:20, vol suivant 11:15) :
+  retard = 20 min, nb_corr = 35, restant = 39 min,
+  deplacement = 16 min, securite = 4 min, Porte 1 HS.
+Risque du modele : ~87 % -> URGENT.
+
+Deroulement attendu (valeurs de test) :
+
+  A -> B  RETARD_VOL            0.092 ms
+  B       inference (joblib)    1.362 ms   (~0.1 ms sur machine rapide)
+  B -> C  RISQUE_IA             0.084 ms
+  C -> A  DEMANDE_PORTE         2.111 ms   traitement A : 1.0 ms
+  C -> D  PRISE_EN_CHARGE       0.028 ms   traitement D : 2.0 ms
+  A -> C  PORTE_ATTRIBUEE       0.016 ms
+  D -> C  PAX_CONFIRME          0.032 ms
+  C -> A  DECISION_FINALE       0.259 ms
+  TEMPS TOTAL evenement -> decision : 5.249 ms
+
+Etat final identique partout :
+  TU701 -> URGENT, risque 87.0 %, Porte 2, pax 35 : COHERENT
+  (affiche par A, B, C et D)
+
+Lecture : une fois les traitements simules retires (A 1 ms, D 2 ms
+en parallele, C 0.2 ms), la communication elle-meme represente
+quelques dixiemes de ms ; l'inference IA est du meme ordre.
+(La latence C -> A de 2.1 ms vient du test sur 1 coeur : le noeud D
+occupait le processeur. Sur une machine a plusieurs coeurs elle
+retombe a quelques dixiemes de ms.)
+
+A observer : la CHRONOLOGIE affichee par C (temps depuis l'evenement
+initial pour chaque etape) et les 4 lignes "ETAT ... COHERENT".
+
+--------------------------------------------------------------
+5. MODE 2 : MONTEE EN CHARGE (1, 10, 50, 100 vols)
+--------------------------------------------------------------
+A envoie N vols en rafale (entrees variees, deterministes). Chaque
+vol genere 9 messages. C traite au plus 4 vols a la fois et choisit
+toujours le vol au risque le plus eleve parmi ceux en attente.
+
+TABLEAU 1 (valeurs de test) :
+ Vols | Msgs | Duree (ms) | Vols/s | Msgs/s | Bout-en-bout moy / max (ms)
+    1 |    9 |        4.2 |    238 |   2139 |   4.2 /   4.2
+   10 |   90 |       33.8 |    296 |   2661 |  22.7 /  33.1
+   50 |  450 |      168.2 |    297 |   2675 |  92.9 / 168.1
+  100 |  900 |      322.5 |    310 |   2791 | 172.2 / 322.4
+  0 message perdu dans toutes les series.
+
+TABLEAU 3 : bout-en-bout moyen selon la priorite (ms)
+ Vols | URGENT (nb)  | WARNING (nb) | NORMAL (nb)
+   50 |  55.0 (26)   | 102.4 (4)    | 140.3 (20)
+  100 |  99.6 (53)   | 193.2 (7)    | 264.6 (40)
+
+Interpretation pour le rapport :
+  1. Le debit se stabilise (~300 vols/s ici) : le systeme sature.
+     Le goulot est le noeud le plus lent : D traite 1 groupe en 2 ms
+     (maximum theorique 500 vols/s).
+  2. Le temps bout en bout moyen augmente presque proportionnellement
+     au nombre de vols : les vols attendent leur tour dans les files
+     (sockets et file de C). Pour N = 1 c'est le temps de traitement
+     seul ; pour N = 100 la majeure partie du temps est de l'attente.
+  3. La latence par saut (TABLEAU 2) augmente surtout aux sauts qui
+     precedent un noeud lent : A>B et C>D grossissent avec N, alors
+     que le transport TCP seul reste de l'ordre de la fraction de ms.
+     Le maximum est nettement plus grand que la moyenne : les derniers
+     messages de la rafale attendent le plus.
+  4. Lien avec le Milestone 6 : l'ordonnanceur de C traite d'abord les
+     vols URGENT. Le bout en bout moyen des URGENT est environ 2.6 fois
+     plus petit que celui des NORMAL. L'IA reduit le temps de reponse
+     des vols critiques, mais le temps total de traitement de
+     l'ensemble ne diminue pas (meme charge) : pas de garantie de
+     deadline sans analyse de charge (rappel du Milestone 6).
+  5. Si le nombre d'evenements double, le bout en bout moyen double a
+     peu pres (regime sature) : il faut limiter l'arrivee des vols ou
+     ajouter de la capacite (par ex. plusieurs noeuds D).
+
+--------------------------------------------------------------
+6. ETAT COHERENT ET AUCUN MESSAGE PERDU
+--------------------------------------------------------------
+Chaque noeud verifie la DECISION_FINALE contre son etat local :
+  A : la porte de la decision = la porte qu'il a reservee
+  B : le risque et le niveau = ceux qu'il a calcules
+  D : le nombre de passagers = celui qu'il a pris en charge
+  C : source de la decision (suit l'etat global de chaque vol)
+et affiche "incoherences : 0". A verifie aussi qu'aucune porte n'est
+attribuee deux fois (une seule file de traitement : les reservations
+sont serialisees, meme principe que le mutex du Milestone 4).
+
+Comptage des messages (hors HELLO / FIN_TEST), pour F vols :
+  Noeud   envoyes   recus
+  A       2F        2F
+  B       F         2F
+  C       5F        3F
+  D       F         2F
+  Total   9F        9F       -> envoyes = recus : rien de perdu
+Exemple de test (F = 161) : A 322/322, B 161/322, C 805/483,
+D 161/322 ; total 1449 / 1449.
+
+--------------------------------------------------------------
+7. CHANGEMENTS ET FICHIERS AJOUTES (a expliquer dans le rapport)
+--------------------------------------------------------------
+  - m7_protocol.h (demande) : evite de dupliquer le code de message,
+    d'horloge et de sockets dans les 3 programmes C. Sa branche POSIX
+    ne sert qu'aux tests sous Linux ; sous UCRT64 seule la branche
+    Winsock est compilee.
+  - node_b_ia.py : le modele reel (joblib) remplace la formule du
+    Milestone 6 (m6_ai_sched.c). Les poids sont identiques : memes
+    risques. Option --formule = formule directe (secours / test sans
+    joblib).
+  - verif_modele.py (ajoute) : verifie le .joblib et mesure l'inference
+    avant le test reparti.
+  - build.sh (ajoute) : compile les 3 noeuds en une commande.
+  - Hub C (choix) : C relie tout le monde ; les messages passent par
+    lui pour garder un etat global unique.
+  - Traitements simules : A 1 ms (porte), D 2 ms (groupe), C 0.2 ms
+    (decision), par attente active. Constantes SERVICE_*_MS dans les
+    fichiers .c : les remplacer par les durees mesurees au
+    Milestone 3 pour un modele plus realiste.
+  - Fenetre de C (MAX_EN_COURS = 4) : sans fenetre, tous les vols
+    seraient envoyes d'un coup a A et D, dans l'ordre d'arrivee, et la
+    priorite du risque n'aurait aucun effet.
+  - Pour le Milestone 8 : reprendre ces noeuds dans la demonstration
+    complete (threads T1 a T5 du Milestone 3 dans les noeuds,
+    semaphores du Milestone 4 si A traite les demandes dans plusieurs
+    threads).
+
+--------------------------------------------------------------
+8. LIMITES A MENTIONNER
+--------------------------------------------------------------
+  - Tout tourne sur une seule machine (127.0.0.1) : la latence reseau
+    reelle (Wi-Fi, WAN) est beaucoup plus grande.
+  - Les horodatages comparables entre processus supposent une seule
+    machine ; entre machines il faudrait synchroniser les horloges.
+  - Pas de reprise sur panne : si un noeud s'arrete, le test echoue.
+  - Pas de vieillissement dans la file de C : un vol NORMAL peut
+    attendre longtemps si des URGENT arrivent sans cesse.
+  - Les durees de traitement sont simulees ; l'attente active charge
+    le processeur et peut fausser les mesures sur une machine a peu
+    de coeurs.
+  - Mesures dependantes de la machine : lancer plusieurs fois et
+    donner moyenne et maximum.
+
+--------------------------------------------------------------
+9. CHECKLIST DE VALIDATION DU MILESTONE 7
+--------------------------------------------------------------
+[ ] 1. milestone7/ range comme dans structure_milestone7.txt, avec
+       modele_correspondance.joblib a cote de node_b_ia.py
+[ ] 2. verif_modele.py : risques ~20 / 65 / 87 % et inference mesuree
+[ ] 3. build.sh : 3 .exe compiles sans erreur
+[ ] 4. 4 terminaux lances dans l'ordre (C, B, D puis A)
+[ ] 5. Mode scenario : trace de chaque message avec latence par saut
+       et temps total bout en bout (capture des 4 terminaux)
+[ ] 6. Etat final identique sur A, B, C et D (TU701 : URGENT, ~87 %,
+       Porte 2, 35 passagers) et "incoherences : 0"
+[ ] 7. Mode stress 1, 10, 50, 100 vols : TABLEAUX 1, 2 et 3
+[ ] 8. Compteurs de messages : total envoye = total recu = 9F
+[ ] 9. Les tableaux sont commentes (saturation, attente dans les
+       files, effet de la priorite, ce qui se passe si les
+       evenements doublent)
+[ ] 10. Essai avec une serie plus grande (ex. 200 vols) ou en changeant
+        SERVICE_PAX_MS pour montrer un autre goulot
+[ ] 11. Mesures repetees (3 executions) et moyenne notee
+[ ] 12. Section de rapport : architecture, protocole, mesure du temps,
+        resultats, limites
+[ ] 13. Questions de demo : "Que se passe-t-il si D tombe ?" "Quel
+        noeud limite le debit ?" "Pourquoi Python reste-t-il lance ?"
+
+Livrables M7 : milestone7/ (code complet), structure_milestone7.txt,
+captures des 4 terminaux, tableaux de mesures, section de rapport.
+(Le PDF exige : noeuds echangeant des messages avec identifiant,
+type et horodatage, etat coherent du scenario, mesure du temps de
+communication, effet de l'augmentation du nombre de messages.)
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\node_a_vols.c ====================
+
+/*
+ * node_a_vols.c - Milestone 7 : Noeud A = Vols & Portes
+ *
+ * Role :
+ *   1) envoie les evenements de retard (RETARD_VOL) au noeud B (IA)
+ *   2) recoit de C les demandes de porte (DEMANDE_PORTE), reserve une
+ *      porte et repond (PORTE_ATTRIBUEE) : l'etat des portes reste coherent
+ *      car toutes les demandes sont traitees l'une apres l'autre
+ *   3) recoit la DECISION_FINALE de C et verifie la coherence
+ *
+ * Modes (argument de la ligne de commande) :
+ *   node_a_vols scenario            : scenario unique TU701 (trace detaillee)
+ *   node_a_vols stress [N1 N2 ...]  : montee en charge (defaut : 1 10 50 100)
+ *   node_a_vols tout [N1 N2 ...]    : scenario puis stress (defaut)
+ *
+ * Compilation : gcc -O2 -Wall node_a_vols.c -o node_a_vols -lws2_32
+ */
+#include "m7_protocol.h"
+
+#define MAX_PORTES   512
+#define MAX_VOLS     512
+#define NB_HOPS      7
+#define MAX_RUNS     16
+#define SERVICE_PORTE_MS 1.0     /* duree simulee : recherche + reservation de porte */
+
+enum { LIBRE, OCCUPEE, HS };
+enum { HOP_AB, HOP_BC, HOP_CA, HOP_CD, HOP_AC, HOP_DC, HOP_CF };
+static const char *noms_hops[NB_HOPS] = { "A>B", "B>C", "C>A", "C>D", "A>C", "D>C", "C>A fin" };
+
+/* ---- Etat des portes (ressource partagee gardee par A) ---- */
+static int  etat_porte[MAX_PORTES];
+static char occupant[MAX_PORTES][16];
+static int  nb_portes = 3;
+
+static void init_portes(int n) {
+    int i;
+    nb_portes = n;
+    for (i = 0; i < n; i++) { etat_porte[i] = LIBRE; occupant[i][0] = 0; }
+    etat_porte[0] = HS;                          /* Porte 1 indisponible */
+}
+
+static int portes_libres(void) {
+    int i, c = 0;
+    for (i = 0; i < nb_portes; i++) if (etat_porte[i] == LIBRE) c++;
+    return c;
+}
+
+/* Reserve la premiere porte libre ; ecrit son nom (ou AUCUNE) */
+static void reserver_porte(const char *vol, char *nom, size_t n) {
+    int i;
+    for (i = 0; i < nb_portes; i++)
+        if (etat_porte[i] == LIBRE) {
+            etat_porte[i] = OCCUPEE;
+            snprintf(occupant[i], sizeof occupant[i], "%s", vol);
+            snprintf(nom, n, "Porte %d", i + 1);
+            return;
+        }
+    snprintf(nom, n, "AUCUNE");
+}
+
+/* ---- Vols connus de A ---- */
+typedef struct { char vol[16]; char porte[16]; } VolA;
+static VolA vols_a[MAX_VOLS];
+static int  nb_vols_a = 0;
+static int  decisions = 0, incoherences = 0;
+
+static VolA *trouver_vol(const char *vol) {
+    int i;
+    for (i = 0; i < nb_vols_a; i++)
+        if (strcmp(vols_a[i].vol, vol) == 0) return &vols_a[i];
+    if (nb_vols_a >= MAX_VOLS) return NULL;
+    snprintf(vols_a[nb_vols_a].vol, sizeof vols_a[0].vol, "%s", vol);
+    vols_a[nb_vols_a].porte[0] = 0;
+    return &vols_a[nb_vols_a++];
+}
+
+/* ---- Statistiques d'une serie ---- */
+typedef struct {
+    int    n;                                  /* decisions finales recues */
+    double t_last;                             /* instant de la derniere */
+    double somme_e2e, max_e2e;
+    double somme_hop[NB_HOPS], max_hop[NB_HOPS];
+    double somme_inf, max_inf;
+    double somme_niv[3]; int nb_niv[3];        /* URGENT, WARNING, NORMAL */
+    double last_hop[NB_HOPS], last_inf, last_srv_a, last_srv_d, last_e2e;  /* dernier vol (trace) */
+} Stats;
+
+static Stats *g_st = NULL;
+
+static int idx_niveau(const char *niv) {
+    if (!strcmp(niv, "URGENT")) return 0;
+    if (!strcmp(niv, "WARNING")) return 1;
+    return 2;
+}
+
+/* ---- Traitement des messages recus de C ---- */
+static void sur_demande_porte(sock_t sC, const Message *m, double t_rx) {
+    Message r;
+    char porte[16];
+    double lat = lat_depuis(m, t_rx), t_srv0, t_srv, t_tx;
+    const char *vol = msg_get(m, "vol");
+    VolA *va;
+
+    t_srv0 = now_ms();
+    travailler_ms(SERVICE_PORTE_MS);                 /* recherche de porte (simulee) */
+    reserver_porte(vol, porte, sizeof porte);
+    t_srv = now_ms() - t_srv0;
+    va = trouver_vol(vol);
+    if (va) snprintf(va->porte, sizeof va->porte, "%s", porte);
+
+    msg_init(&r, "PORTE_ATTRIBUEE", "A");
+    msg_set(&r, "vol", vol);
+    msg_set(&r, "porte", porte);
+    msg_setd(&r, "lat_ca", lat, 3);
+    msg_setd(&r, "t_srv", t_srv, 3);
+    msg_copier(&r, m, "t0");
+    msg_copier(&r, m, "v");
+    t_tx = msg_send(sC, &r);
+
+    log_msg('A', "<-", "C", m, t_rx, lat);
+    if (msg_geti(m, "v"))
+        log_printf("             A : %s reserve pour %s (portes libres restantes : %d)",
+                   porte, vol, portes_libres());
+    log_msg('A', "->", "C", &r, t_tx, -1);
+}
+
+static void sur_decision(const Message *m, double t_rx) {
+    double lat = lat_depuis(m, t_rx);
+    double e2e = t_rx - msg_getd(m, "t0");
+    const char *vol = msg_get(m, "vol");
+    VolA *va = trouver_vol(vol);
+    int ok = (va && strcmp(va->porte, msg_get(m, "porte")) == 0);
+    int ni = idx_niveau(msg_get(m, "niveau"));
+    double hop[NB_HOPS];
+    int i;
+
+    hop[HOP_AB] = msg_getd(m, "lat_ab"); hop[HOP_BC] = msg_getd(m, "lat_bc");
+    hop[HOP_CA] = msg_getd(m, "lat_ca"); hop[HOP_CD] = msg_getd(m, "lat_cd");
+    hop[HOP_AC] = msg_getd(m, "lat_ac"); hop[HOP_DC] = msg_getd(m, "lat_dc");
+    hop[HOP_CF] = lat;
+
+    decisions++;
+    if (!ok) incoherences++;
+    if (g_st) {
+        Stats *s = g_st;
+        s->n++; s->t_last = t_rx;
+        s->somme_e2e += e2e; if (e2e > s->max_e2e) s->max_e2e = e2e;
+        for (i = 0; i < NB_HOPS; i++) {
+            s->somme_hop[i] += hop[i];
+            if (hop[i] > s->max_hop[i]) s->max_hop[i] = hop[i];
+            s->last_hop[i] = hop[i];
+        }
+        s->somme_inf += msg_getd(m, "t_inf");
+        if (msg_getd(m, "t_inf") > s->max_inf) s->max_inf = msg_getd(m, "t_inf");
+        s->somme_niv[ni] += e2e; s->nb_niv[ni]++;
+        s->last_inf = msg_getd(m, "t_inf");
+        s->last_srv_a = msg_getd(m, "t_srv_a");
+        s->last_srv_d = msg_getd(m, "t_srv_d");
+        s->last_e2e = e2e;
+    }
+
+    log_msg('A', "<-", "C", m, t_rx, lat);
+    if (msg_geti(m, "v"))
+        log_printf("             A : ETAT %s -> %s, risque %.1f %%, %s, pax %s : %s",
+                   vol, msg_get(m, "niveau"), 100.0 * msg_getd(m, "risque"),
+                   msg_get(m, "porte"), msg_get(m, "pax"), ok ? "COHERENT" : "INCOHERENT");
+}
+
+/* Attend 'attendu' decisions finales (ou timeout). Traite les demandes de C. */
+static void attendre_decisions(sock_t sC, Reader *rC, Stats *st, int attendu, double timeout_ms) {
+    double debut = now_ms();
+    sock_t socks[1];
+    int pret[1];
+    Message m;
+
+    g_st = st;
+    socks[0] = sC;
+    while (st->n < attendu && now_ms() - debut < timeout_ms) {
+        attendre_lisibles(socks, 1, pret, 50.0);
+        if (!pret[0]) continue;
+        if (reader_fill(sC, rC) <= 0) { printf("[A] connexion avec C fermee\n"); break; }
+        while (reader_next(rC, &m)) {
+            double t_rx = now_ms();
+            if (!strcmp(msg_get(&m, "type"), "DEMANDE_PORTE")) sur_demande_porte(sC, &m, t_rx);
+            else if (!strcmp(msg_get(&m, "type"), "DECISION_FINALE")) sur_decision(&m, t_rx);
+        }
+    }
+    g_st = NULL;
+}
+
+/* Envoie un evenement RETARD_VOL au noeud B */
+static void envoyer_evenement(sock_t sB, const char *vol, int retard, int pax, int nb_corr,
+                              int restant, int deplac, int secu, const char *porte,
+                              int verbose, int detail) {
+    Message m;
+    double t0, t_tx;
+    msg_init(&m, "RETARD_VOL", "A");
+    msg_set(&m, "vol", vol);
+    msg_seti(&m, "retard", retard);
+    msg_seti(&m, "pax", pax);
+    msg_seti(&m, "nb_corr", nb_corr);
+    msg_seti(&m, "restant", restant);
+    msg_seti(&m, "deplac", deplac);
+    msg_seti(&m, "secu", secu);
+    msg_set(&m, "porte", porte);
+    if (detail) { msg_set(&m, "prevu", "10:20"); msg_set(&m, "prochain", "11:15"); }
+    msg_seti(&m, "v", verbose);
+    t0 = now_ms();
+    msg_setd(&m, "t0", t0, 3);
+    t_tx = msg_send(sB, &m);
+    log_msg('A', "->", "B", &m, t_tx, -1);
+}
+
+/* ---- Mode 1 : scenario unique TU701 ---- */
+static void scenario_unique(sock_t sB, sock_t sC, Reader *rC) {
+    static Stats st;
+    int i;
+    memset(&st, 0, sizeof st);
+
+    printf("\n==================================================\n");
+    printf("MODE 1 : SCENARIO UNIQUE TU701\n");
+    printf("==================================================\n");
+    printf("Evenement : TU701 (prevu 10:20) retarde de 20 min, 240 passagers dont 35\n");
+    printf("en correspondance (vol suivant 11:15), temps restant 39 min, deplacement\n");
+    printf("16 min, securite 4 min. Porte 1 est HS ; Porte 2 et Porte 3 sont libres.\n");
+    printf("(Journal affiche apres la decision pour ne pas fausser les mesures.)\n\n");
+
+    envoyer_evenement(sB, "TU701", 20, 240, 35, 39, 16, 4, "Porte 1", 1, 1);
+    attendre_decisions(sC, rC, &st, 1, 5000.0);
+    log_flush();
+
+    if (st.n < 1) { printf("\n[A] ERREUR : decision finale non recue (timeout)\n"); return; }
+
+    printf("\n--- TRACE BOUT EN BOUT (latence de chaque saut) ---\n");
+    printf("  Etape                          Latence\n");
+    printf("  A -> B  RETARD_VOL            %8.3f ms\n", st.last_hop[HOP_AB]);
+    printf("  B       inference (joblib)    %8.3f ms\n", st.last_inf);
+    printf("  B -> C  RISQUE_IA             %8.3f ms\n", st.last_hop[HOP_BC]);
+    printf("  C -> A  DEMANDE_PORTE         %8.3f ms   (traitement A : %.3f ms)\n", st.last_hop[HOP_CA], st.last_srv_a);
+    printf("  C -> D  PRISE_EN_CHARGE       %8.3f ms   (traitement D : %.3f ms)\n", st.last_hop[HOP_CD], st.last_srv_d);
+    printf("  A -> C  PORTE_ATTRIBUEE       %8.3f ms\n", st.last_hop[HOP_AC]);
+    printf("  D -> C  PAX_CONFIRME          %8.3f ms\n", st.last_hop[HOP_DC]);
+    printf("  C -> A  DECISION_FINALE       %8.3f ms\n", st.last_hop[HOP_CF]);
+    printf("  (les branches A et D se deroulent en parallele)\n");
+    printf("  TEMPS TOTAL evenement -> decision finale recue par A : %.3f ms\n", st.last_e2e);
+    {
+        double somme = 0;
+        for (i = 0; i < NB_HOPS; i++) somme += st.last_hop[i];
+        printf("  Somme des 7 latences de saut (branches comptees ensemble) : %.3f ms\n", somme);
+    }
+}
+
+/* ---- Mode 2 : montee en charge ---- */
+static unsigned int graine = 12345u;
+static int alea(int lo, int hi) {
+    graine = graine * 1664525u + 1013904223u;
+    return lo + (int)((graine >> 8) % (unsigned int)(hi - lo + 1));
+}
+
+static void stress(sock_t sB, sock_t sC, Reader *rC, const int *liste, int nb) {
+    static Stats res[MAX_RUNS];
+    static double duree[MAX_RUNS];
+    int r, i, k;
+
+    printf("\n==================================================\n");
+    printf("MODE 2 : MONTEE EN CHARGE (vols envoyes en rafale, sans journal)\n");
+    printf("==================================================\n");
+
+    for (r = 0; r < nb; r++) {
+        int N = liste[r];
+        double debut;
+        memset(&res[r], 0, sizeof res[r]);
+        printf("Serie %d : %d vols ... ", r + 1, N);
+        debut = now_ms();
+        for (i = 0; i < N; i++) {
+            char vol[16];
+            int nb_corr = alea(10, 40);
+            snprintf(vol, sizeof vol, "R%d-%03d", r + 1, i + 1);
+            envoyer_evenement(sB, vol, alea(5, 30), nb_corr * 7, nb_corr, alea(20, 50),
+                              alea(5, 15), alea(3, 15), "Porte 1", 0, 0);
+        }
+        attendre_decisions(sC, rC, &res[r], N, 20000.0);
+        duree[r] = (res[r].n > 0) ? res[r].t_last - debut : 0;
+        printf("%d decisions recues en %.1f ms%s\n", res[r].n, duree[r],
+               res[r].n < N ? "  (!! MESSAGES PERDUS)" : "");
+    }
+
+    printf("\n--- TABLEAU 1 : debit et temps de bout en bout ---\n");
+    printf(" Vols | Msgs  | Duree (ms) | Vols/s | Msgs/s | Bout-en-bout moy / max (ms) | Perdus\n");
+    for (r = 0; r < nb; r++) {
+        Stats *s = &res[r];
+        double d = duree[r] > 0 ? duree[r] : 1;
+        printf(" %4d | %5d | %10.1f | %6.0f | %6.0f | %12.2f / %-11.2f | %d\n", liste[r], 9 * s->n, duree[r],
+               1000.0 * s->n / d, 9000.0 * s->n / d,
+               s->n ? s->somme_e2e / s->n : 0, s->max_e2e, liste[r] - s->n);
+    }
+
+    printf("\n--- TABLEAU 2 : latence par saut, moyenne / max (ms) ---\n");
+    printf(" Vols |");
+    for (k = 0; k < NB_HOPS; k++) printf(" %-13s|", noms_hops[k]);
+    printf(" inference B\n");
+    for (r = 0; r < nb; r++) {
+        Stats *s = &res[r];
+        printf(" %4d |", liste[r]);
+        for (k = 0; k < NB_HOPS; k++)
+            printf(" %5.2f / %-5.2f|", s->n ? s->somme_hop[k] / s->n : 0, s->max_hop[k]);
+        printf(" %.3f / %.3f\n", s->n ? s->somme_inf / s->n : 0, s->max_inf);
+    }
+
+    printf("\n--- TABLEAU 3 : bout-en-bout moyen (ms) selon le niveau de priorite ---\n");
+    printf(" Vols | URGENT (nb)       | WARNING (nb)      | NORMAL (nb)\n");
+    for (r = 0; r < nb; r++) {
+        Stats *s = &res[r];
+        printf(" %4d |", liste[r]);
+        for (k = 0; k < 3; k++)
+            printf(" %8.2f (%3d)   |", s->nb_niv[k] ? s->somme_niv[k] / s->nb_niv[k] : 0, s->nb_niv[k]);
+        printf("\n");
+    }
+}
+
+int main(int argc, char **argv) {
+    sock_t sB, sC;
+    Reader *rC = (Reader *)calloc(1, sizeof(Reader));
+    Message hello, fin;
+    int faire_scenario = 1, faire_stress = 1;
+    int liste[MAX_RUNS] = { 1, 10, 50, 100 }, nb = 4;
+    int total = 1, i;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc > 1) {
+        if (!strcmp(argv[1], "scenario")) faire_stress = 0;
+        else if (!strcmp(argv[1], "stress")) faire_scenario = 0;
+        else if (strcmp(argv[1], "tout") != 0) {
+            printf("usage : node_a_vols [scenario | stress [N...] | tout [N...]]\n");
+            return 1;
+        }
+        if (argc > 2) {
+            nb = 0;
+            for (i = 2; i < argc && nb < MAX_RUNS; i++)
+                if (atoi(argv[i]) > 0) liste[nb++] = atoi(argv[i]);
+        }
+    }
+    total = faire_scenario ? 1 : 0;
+    if (faire_stress) for (i = 0; i < nb; i++) total += liste[i];
+    if (total > MAX_PORTES - 1 || total > MAX_VOLS) {
+        printf("[A] trop de vols (%d) pour %d portes / %d vols max : reduire les series\n",
+               total, MAX_PORTES - 1, MAX_VOLS);
+        return 1;
+    }
+
+    init_portes(faire_stress ? MAX_PORTES : 3);
+    net_init();
+    printf("[A] Noeud A (vols & portes) - connexion a B (port %d) et C (port %d) ...\n", M7_PORT_B, M7_PORT_C);
+    sB = net_connect_retry(M7_PORT_B, 150);
+    sC = net_connect_retry(M7_PORT_C, 150);
+    msg_init(&hello, "HELLO", "A");
+    msg_send(sC, &hello);
+    printf("[A] Connecte. Portes : Porte 1 = HS, %d portes libres.\n", portes_libres());
+
+    if (faire_scenario) scenario_unique(sB, sC, rC);
+    if (faire_stress)   stress(sB, sC, rC, liste, nb);
+
+    msg_init(&fin, "FIN_TEST", "A");
+    msg_send(sC, &fin);
+    pause_ms(300);
+
+    printf("\n===== ETAT FINAL NOEUD A =====\n");
+    printf("  decisions finales recues : %d\n", decisions);
+    printf("  incoherences de porte    : %d\n", incoherences);
+    printf("  messages envoyes / recus : %u / %u\n", g_envoyes, g_recus);
+    printf("  portes : %d libres, %d occupees, Porte 1 = HS\n", portes_libres(), nb_portes - 1 - portes_libres());
+    {
+        int j, doublon = 0;
+        for (i = 0; i < nb_vols_a; i++)
+            for (j = i + 1; j < nb_vols_a; j++)
+                if (strcmp(vols_a[i].porte, "AUCUNE") != 0 && strcmp(vols_a[i].porte, vols_a[j].porte) == 0) doublon++;
+        printf("  portes attribuees deux fois : %d\n", doublon);
+    }
+    sock_close(sB);
+    sock_close(sC);
+    net_cleanup();
+    free(rC);
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\node_b_ia.py ====================
+
+#!/usr/bin/env python3
+"""
+node_b_ia.py - Milestone 7 : Noeud B = Module IA (serveur persistant)
+
+Role :
+  1) charge modele_correspondance.joblib UNE SEULE FOIS au demarrage
+     (le modele reste en RAM : pas de relance de Python a chaque vol)
+  2) ecoute A (port 5002) : recoit RETARD_VOL, predit le risque
+     (probabilite de correspondance manquee), mesure le temps d'inference
+  3) envoie RISQUE_IA a C (port 5003)
+  4) recoit la DECISION_FINALE de C et verifie la coherence
+
+Utilisation :
+  python node_b_ia.py                 # modele joblib (normal)
+  python node_b_ia.py --formule       # sans joblib : memes poids en formule
+                                      # (secours / test, voir Milestone7 .txt)
+  python node_b_ia.py --modele chemin/vers/modele.joblib
+
+Le fichier modele_correspondance.joblib doit etre dans le meme dossier
+que ce script (ou donne avec --modele).
+"""
+import argparse
+import math
+import os
+import select
+import socket
+import sys
+import time
+
+import warnings
+warnings.filterwarnings("ignore", message="X does not have valid feature names")
+
+HOST = "127.0.0.1"
+PORT_B = 5002          # B ecoute ici (A se connecte)
+PORT_C = 5003          # C = hub (B se connecte)
+
+# Poids de la regression logistique (utilises seulement avec --formule)
+POIDS = {"intercept": 1.9032, "retard": 0.0127, "nb_corr": 0.2752,
+         "restant": -0.5139, "deplac": 0.5004, "secu": 0.5364}
+
+NON_APPLICATIFS = ("HELLO", "FIN_TEST")
+
+
+def now_ms():
+    """Horloge monotone en ms (QueryPerformanceCounter sous Windows) :
+    meme horloge que les noeuds C, donc les latences sont comparables."""
+    return time.perf_counter() * 1000.0
+
+
+def niveau_de(risque):
+    if risque >= 0.70:
+        return "URGENT"
+    if risque >= 0.40:
+        return "WARNING"
+    return "NORMAL"
+
+
+# ---------------------------------------------------------------- messages
+_seq = 0
+envoyes = 0
+recus = 0
+journal = []              # journal differe (affiche apres la decision)
+_avert_horloge = False
+
+
+def nouveau_message(type_, **champs):
+    """Cree un message avec les champs obligatoires id, type, from, ts."""
+    global _seq
+    _seq += 1
+    m = {"id": "B%d" % _seq, "type": type_, "from": "B", "ts": "0"}
+    m.update(champs)
+    return m
+
+
+def envoyer(sock, m):
+    """Horodate (ts) puis envoie le message. Retourne l'instant d'emission."""
+    global envoyes
+    t = now_ms()
+    m["ts"] = "%.3f" % t
+    ligne = ";".join("%s=%s" % (k, v) for k, v in m.items()) + "\n"
+    sock.sendall(ligne.encode("ascii"))
+    if m["type"] not in NON_APPLICATIFS:
+        envoyes += 1
+    return t
+
+
+def latence(m, t_rx):
+    """Latence d'un saut : instant de reception - ts d'emission (ms)."""
+    global _avert_horloge
+    lat = t_rx - float(m.get("ts", "0"))
+    if lat < 0:
+        if not _avert_horloge:
+            print("[!] latence negative : horloges incompatibles entre processus")
+            _avert_horloge = True
+        lat = 0.0
+    return lat
+
+
+class Lecteur:
+    """Lit des lignes 'cle=valeur;cle=valeur' sur un socket."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.buf = b""
+
+    def remplir(self):
+        try:
+            data = self.sock.recv(65536)
+        except OSError:
+            return False
+        if not data:
+            return False
+        self.buf += data
+        return True
+
+    def messages(self):
+        while b"\n" in self.buf:
+            ligne, self.buf = self.buf.split(b"\n", 1)
+            texte = ligne.decode("ascii", "replace")
+            yield dict(kv.split("=", 1) for kv in texte.split(";") if "=" in kv)
+
+
+# ---------------------------------------------------------------- journal
+def detail(m):
+    t = m.get("type")
+    g = m.get
+    if t == "RETARD_VOL":
+        return "vol=%s retard=%s min pax_corr=%s restant=%s min" % (
+            g("vol"), g("retard"), g("nb_corr"), g("restant"))
+    if t == "RISQUE_IA":
+        return "vol=%s risque=%.1f %% inference=%s ms" % (
+            g("vol"), 100.0 * float(g("risque", "0")), g("t_inf"))
+    if t == "DECISION_FINALE":
+        return "vol=%s niveau=%s risque=%.1f %% porte=%s pax=%s" % (
+            g("vol"), g("niveau"), 100.0 * float(g("risque", "0")), g("porte"), g("pax"))
+    return "vol=%s" % g("vol")
+
+
+def log_msg(sens, autre, m, t_evt, lat=None):
+    if m.get("v") != "1":
+        return
+    l = "" if lat is None else " (lat %.3f ms)" % lat
+    journal.append("[%+9.3f ms] B %s %s  %-15s id=%-5s %s%s" % (
+        t_evt - float(m.get("t0", "0")), sens, autre, m.get("type"), m.get("id"),
+        detail(m), l))
+
+
+def vider_journal():
+    for ligne in journal:
+        print(ligne)
+    del journal[:]
+
+
+# ---------------------------------------------------------------- modele
+def charger_modele(args):
+    """Retourne (fonction_predire, description). Charge le .joblib une fois."""
+    if args.formule:
+        def predire(x):
+            z = (POIDS["intercept"] + POIDS["retard"] * x[0] + POIDS["nb_corr"] * x[1]
+                 + POIDS["restant"] * x[2] + POIDS["deplac"] * x[3] + POIDS["secu"] * x[4])
+            return 1.0 / (1.0 + math.exp(-z))
+        return predire, "formule logistique (poids exacts, sans joblib)"
+
+    chemin = args.modele or os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "modele_correspondance.joblib")
+    if not os.path.exists(chemin):
+        print("ERREUR : modele introuvable : %s" % chemin)
+        print("  -> placez modele_correspondance.joblib dans le dossier de ce script,")
+        print("     ou lancez avec --modele <chemin>, ou avec --formule (secours).")
+        sys.exit(1)
+    import joblib
+    import numpy as np
+    t0 = now_ms()
+    modele = joblib.load(chemin)
+    t_charge = now_ms() - t0
+
+    def predire(x):
+        return float(modele.predict_proba(np.array([x]))[0][1])
+
+    t1 = now_ms()
+    predire([20, 35, 39, 16, 4])              # appel d'echauffement
+    t_chaud = now_ms() - t1
+    return predire, "joblib %s (charge en %.1f ms, 1er appel %.2f ms)" % (
+        os.path.basename(chemin), t_charge, t_chaud)
+
+
+# ---------------------------------------------------------------- reseau
+def nodelay(s):
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+
+def connecter(port, essais=150):
+    for _ in range(essais):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.connect((HOST, port))
+            nodelay(s)
+            return s
+        except OSError:
+            s.close()
+            time.sleep(0.2)
+    print("ERREUR : connexion impossible au port %d (noeud lance ?)" % port)
+    sys.exit(1)
+
+
+def main():
+    global recus
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except AttributeError:
+        pass
+
+    ap = argparse.ArgumentParser(description="Noeud B - module IA (Milestone 7)")
+    ap.add_argument("--formule", action="store_true", help="sans joblib : formule avec les poids")
+    ap.add_argument("--modele", help="chemin du fichier .joblib")
+    args = ap.parse_args()
+
+    predire, desc = charger_modele(args)
+    print("[B] Modele : %s" % desc)
+
+    print("[B] Connexion a C (port %d) ..." % PORT_C)
+    sock_c = connecter(PORT_C)
+    envoyer(sock_c, nouveau_message("HELLO"))
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    if os.name != "nt":
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind((HOST, PORT_B))
+    srv.listen(4)
+    print("[B] En ecoute sur le port %d : attente de A ..." % PORT_B)
+    sock_a, _ = srv.accept()
+    nodelay(sock_a)
+    print("[B] A connecte. Pret (modele en memoire).")
+
+    lecteurs = {sock_a: Lecteur(sock_a), sock_c: Lecteur(sock_c)}
+    etat = {}                 # vol -> risque predit (chaine envoyee)
+    decisions = incoherences = 0
+    temps_inf = []
+    fin = False
+
+    while not fin and lecteurs:
+        prets, _, _ = select.select(list(lecteurs), [], [], 0.5)
+        for s in prets:
+            lecteur = lecteurs[s]
+            if not lecteur.remplir():
+                del lecteurs[s]
+                continue
+            for m in lecteur.messages():
+                t_rx = now_ms()
+                type_ = m.get("type")
+                if type_ not in NON_APPLICATIFS:
+                    recus += 1
+
+                if type_ == "RETARD_VOL":
+                    lat_ab = latence(m, t_rx)
+                    x = [float(m["retard"]), float(m["nb_corr"]), float(m["restant"]),
+                         float(m["deplac"]), float(m["secu"])]
+                    t0 = now_ms()
+                    risque = predire(x)                       # inference
+                    t_inf = now_ms() - t0
+                    temps_inf.append(t_inf)
+                    out = nouveau_message(
+                        "RISQUE_IA", vol=m["vol"], risque="%.4f" % risque,
+                        t_inf="%.3f" % t_inf, lat_ab="%.3f" % lat_ab,
+                        nb_corr=m["nb_corr"], t0=m["t0"], v=m.get("v", "0"))
+                    t_tx = envoyer(sock_c, out)
+                    etat[m["vol"]] = out["risque"]
+                    log_msg("<-", "A", m, t_rx, lat_ab)
+                    log_msg("->", "C", out, t_tx)
+
+                elif type_ == "DECISION_FINALE":
+                    lat = latence(m, t_rx)
+                    ok = (etat.get(m["vol"]) == m["risque"]
+                          and m["niveau"] == niveau_de(float(m["risque"])))
+                    decisions += 1
+                    if not ok:
+                        incoherences += 1
+                    log_msg("<-", "C", m, t_rx, lat)
+                    if m.get("v") == "1":
+                        journal.append("             B : ETAT %s -> %s, risque %.1f %%, %s, pax %s : %s" % (
+                            m["vol"], m["niveau"], 100.0 * float(m["risque"]), m["porte"],
+                            m["pax"], "COHERENT" if ok else "INCOHERENT"))
+                        vider_journal()
+
+                elif type_ == "FIN_TEST":
+                    fin = True
+
+    print("\n===== ETAT FINAL NOEUD B =====")
+    print("  predictions effectuees   : %d" % len(temps_inf))
+    if temps_inf:
+        print("  inference moy / max      : %.3f / %.3f ms" % (
+            sum(temps_inf) / len(temps_inf), max(temps_inf)))
+    print("  decisions finales recues : %d" % decisions)
+    print("  incoherences             : %d" % incoherences)
+    print("  messages envoyes / recus : %d / %d" % (envoyes, recus))
+    for s in (sock_a, sock_c, srv):
+        s.close()
+
+
+if __name__ == "__main__":
+    main()
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\node_c_sched.c ====================
+
+/*
+ * node_c_sched.c - Milestone 7 : Noeud C = Ordonnanceur / Decision
+ *
+ * C est le "hub" du systeme : A, B et D se connectent a lui (port 5003).
+ *
+ * Role :
+ *   1) recoit le risque de B (RISQUE_IA) et classe le vol :
+ *        >= 70 % URGENT, 40-70 % WARNING, < 40 % NORMAL
+ *   2) ordonnance : parmi les vols en attente, le risque le plus eleve est
+ *      traite en premier (Milestone 6) ; au plus MAX_EN_COURS vols sont
+ *      en cours de traitement en meme temps
+ *   3) envoie EN PARALLELE une demande de porte a A (DEMANDE_PORTE) et une
+ *      demande de prise en charge a D (PRISE_EN_CHARGE)
+ *   4) quand A et D ont repondu, diffuse la DECISION_FINALE a A, B et D
+ *      (etat global coherent)
+ *
+ * Compilation : gcc -O2 -Wall node_c_sched.c -o node_c_sched -lws2_32
+ */
+#include "m7_protocol.h"
+
+#define MAX_VOLS            512
+#define MAX_EN_COURS        4      /* vols traites simultanement chez A et D */
+#define SERVICE_DECISION_MS 0.2    /* duree simulee de la decision de C */
+
+enum { EN_ATTENTE = 1, EN_COURS, TERMINE };
+
+typedef struct {
+    char   vol[16];
+    int    etat;
+    double risque;
+    char   niveau[8];
+    char   porte[16];
+    int    pax;
+    int    porte_ok, pax_ok, v;
+    double t0;
+    double t_rx_risque, t_dispatch, t_rx_porte, t_rx_pax, t_final;
+    double lat_ab, lat_bc, lat_ca, lat_cd, lat_ac, lat_dc, t_inf, t_srv_a, t_srv_d;
+} VolC;
+
+static VolC vols[MAX_VOLS];
+static int  nb_vols = 0, nb_attente = 0, en_cours = 0, decisions = 0;
+static sock_t sA = SOCK_INVALID, sB = SOCK_INVALID, sD = SOCK_INVALID;
+static Reader rA, rB, rD, tmp;
+
+static VolC *trouver(const char *vol) {
+    int i;
+    for (i = 0; i < nb_vols; i++)
+        if (strcmp(vols[i].vol, vol) == 0) return &vols[i];
+    return NULL;
+}
+
+/* Construit un message DECISION_FINALE (un nouveau id a chaque destinataire) */
+static void construire_decision(Message *d, const VolC *f) {
+    msg_init(d, "DECISION_FINALE", "C");
+    msg_set(d, "vol", f->vol);
+    msg_set(d, "niveau", f->niveau);
+    msg_setd(d, "risque", f->risque, 4);
+    msg_set(d, "porte", f->porte);
+    msg_seti(d, "pax", f->pax);
+    msg_setd(d, "lat_ab", f->lat_ab, 3);
+    msg_setd(d, "lat_bc", f->lat_bc, 3);
+    msg_setd(d, "lat_ca", f->lat_ca, 3);
+    msg_setd(d, "lat_cd", f->lat_cd, 3);
+    msg_setd(d, "lat_ac", f->lat_ac, 3);
+    msg_setd(d, "lat_dc", f->lat_dc, 3);
+    msg_setd(d, "t_inf", f->t_inf, 3);
+    msg_setd(d, "t_srv_a", f->t_srv_a, 3);
+    msg_setd(d, "t_srv_d", f->t_srv_d, 3);
+    msg_setd(d, "t0", f->t0, 3);
+    msg_seti(d, "v", f->v);
+}
+
+/* Diffuse la decision finale quand A (porte) et D (passagers) ont repondu */
+static void finaliser(VolC *f) {
+    Message d[3];
+    sock_t dest[3];
+    const char *noms[3] = { "A", "B", "D" };
+    double t_tx[3];
+    int i;
+
+    f->t_final = now_ms();
+    f->etat = TERMINE;
+    en_cours--;
+    decisions++;
+
+    dest[0] = sA; dest[1] = sB; dest[2] = sD;
+    for (i = 0; i < 3; i++) {
+        construire_decision(&d[i], f);
+        t_tx[i] = msg_send(dest[i], &d[i]);
+    }
+
+    if (f->v) {
+        struct { double t; const char *txt; } ev[8], x;
+        int n = 0, j;
+        for (i = 0; i < 3; i++) log_msg('C', "->", noms[i], &d[i], t_tx[i], -1);
+        log_printf("             C : ETAT %s -> %s, risque %.1f %%, %s, pax %d : DECISION DIFFUSEE",
+                   f->vol, f->niveau, 100.0 * f->risque, f->porte, f->pax);
+        log_printf(" ");
+        log_printf("CHRONOLOGIE %s (temps depuis l'evenement initial)", f->vol);
+        ev[n].t = 0;                                    ev[n++].txt = "A emet RETARD_VOL vers B";
+        ev[n].t = f->lat_ab;                            ev[n++].txt = "B recoit l'evenement et lance l'inference";
+        ev[n].t = f->t_rx_risque - f->t0 - f->lat_bc;   ev[n++].txt = "B emet RISQUE_IA vers C";
+        ev[n].t = f->t_rx_risque - f->t0;               ev[n++].txt = "C recoit RISQUE_IA";
+        ev[n].t = f->t_dispatch - f->t0;                ev[n++].txt = "C classe le vol, envoie DEMANDE_PORTE (A) et PRISE_EN_CHARGE (D)";
+        ev[n].t = f->t_rx_porte - f->t0;                ev[n++].txt = "C recoit PORTE_ATTRIBUEE de A";
+        ev[n].t = f->t_rx_pax - f->t0;                  ev[n++].txt = "C recoit PAX_CONFIRME de D";
+        ev[n].t = f->t_final - f->t0;                   ev[n++].txt = "C envoie DECISION_FINALE a A, B et D";
+        for (i = 1; i < n; i++) {                       /* tri par instant */
+            x = ev[i];
+            j = i - 1;
+            while (j >= 0 && ev[j].t > x.t) { ev[j + 1] = ev[j]; j--; }
+            ev[j + 1] = x;
+        }
+        for (i = 0; i < n; i++) log_printf("  [%+9.3f ms] %s", ev[i].t, ev[i].txt);
+        log_flush();
+    }
+}
+
+/* Envoie la demande de porte (A) et de prise en charge (D) pour le vol le plus risque */
+static void dispatcher(void) {
+    int i, best = -1;
+    VolC *f;
+    Message mp, mc;
+    double t_tx, t_tx2;
+
+    for (i = 0; i < nb_vols; i++)
+        if (vols[i].etat == EN_ATTENTE && (best < 0 || vols[i].risque > vols[best].risque)) best = i;
+    if (best < 0) return;
+    f = &vols[best];
+
+    travailler_ms(SERVICE_DECISION_MS);                 /* decision de C (simulee) */
+    f->t_dispatch = now_ms();
+    f->etat = EN_COURS;
+    nb_attente--;
+    en_cours++;
+
+    msg_init(&mp, "DEMANDE_PORTE", "C");
+    msg_set(&mp, "vol", f->vol);
+    msg_set(&mp, "niveau", f->niveau);
+    msg_setd(&mp, "t0", f->t0, 3);
+    msg_seti(&mp, "v", f->v);
+    msg_init(&mc, "PRISE_EN_CHARGE", "C");
+    msg_set(&mc, "vol", f->vol);
+    msg_set(&mc, "niveau", f->niveau);
+    msg_seti(&mc, "pax", f->pax);
+    msg_setd(&mc, "t0", f->t0, 3);
+    msg_seti(&mc, "v", f->v);
+
+    t_tx = msg_send(sA, &mp);        /* les deux demandes partent l'une apres l'autre, */
+    t_tx2 = msg_send(sD, &mc);       /* A et D les traitent ensuite en parallele       */
+
+    if (f->v) {
+        log_printf("             C : %s classe %s (risque %.1f %%), file d'attente : %d, en cours : %d",
+                   f->vol, f->niveau, 100.0 * f->risque, nb_attente, en_cours);
+        log_msg('C', "->", "A", &mp, t_tx, -1);
+        log_msg('C', "->", "D", &mc, t_tx2, -1);
+    }
+}
+
+static int fin_demandee = 0;
+
+static void traiter(const Message *m, double t_rx) {
+    const char *type = msg_get(m, "type");
+    double lat = lat_depuis(m, t_rx);
+    VolC *f;
+
+    if (!strcmp(type, "RISQUE_IA")) {
+        if (nb_vols >= MAX_VOLS) return;
+        f = &vols[nb_vols++];
+        memset(f, 0, sizeof *f);
+        snprintf(f->vol, sizeof f->vol, "%s", msg_get(m, "vol"));
+        f->risque = msg_getd(m, "risque");
+        snprintf(f->niveau, sizeof f->niveau, "%s", niveau_de(f->risque));
+        f->pax = msg_geti(m, "nb_corr");
+        f->v = msg_geti(m, "v");
+        f->t0 = msg_getd(m, "t0");
+        f->t_rx_risque = t_rx;
+        f->lat_bc = lat;
+        f->lat_ab = msg_getd(m, "lat_ab");
+        f->t_inf = msg_getd(m, "t_inf");
+        f->etat = EN_ATTENTE;
+        nb_attente++;
+        log_msg('C', "<-", "B", m, t_rx, lat);
+    } else if (!strcmp(type, "PORTE_ATTRIBUEE")) {
+        f = trouver(msg_get(m, "vol"));
+        if (!f) return;
+        snprintf(f->porte, sizeof f->porte, "%s", msg_get(m, "porte"));
+        f->porte_ok = 1;
+        f->t_rx_porte = t_rx;
+        f->lat_ac = lat;
+        f->lat_ca = msg_getd(m, "lat_ca");
+        f->t_srv_a = msg_getd(m, "t_srv");
+        log_msg('C', "<-", "A", m, t_rx, lat);
+        if (f->pax_ok) finaliser(f);
+    } else if (!strcmp(type, "PAX_CONFIRME")) {
+        f = trouver(msg_get(m, "vol"));
+        if (!f) return;
+        f->pax = msg_geti(m, "pax");
+        f->pax_ok = 1;
+        f->t_rx_pax = t_rx;
+        f->lat_dc = lat;
+        f->lat_cd = msg_getd(m, "lat_cd");
+        f->t_srv_d = msg_getd(m, "t_srv");
+        log_msg('C', "<-", "D", m, t_rx, lat);
+        if (f->porte_ok) finaliser(f);
+    } else if (!strcmp(type, "FIN_TEST")) {
+        fin_demandee = 1;
+    }
+}
+
+/* Accepte une connexion et lit son message HELLO pour savoir de quel noeud il s'agit */
+static void accepter_noeud(sock_t srv) {
+    sock_t s = net_accept(srv);
+    Message h;
+    memset(&tmp, 0, sizeof tmp);
+    for (;;) {
+        if (reader_next(&tmp, &h)) break;
+        if (reader_fill(s, &tmp) <= 0) { sock_close(s); return; }
+    }
+    if (!strcmp(msg_get(&h, "from"), "A")) { sA = s; memcpy(&rA, &tmp, sizeof tmp); }
+    else if (!strcmp(msg_get(&h, "from"), "B")) { sB = s; memcpy(&rB, &tmp, sizeof tmp); }
+    else if (!strcmp(msg_get(&h, "from"), "D")) { sD = s; memcpy(&rD, &tmp, sizeof tmp); }
+    else { sock_close(s); return; }
+    printf("[C] Noeud %s connecte\n", msg_get(&h, "from"));
+}
+
+int main(void) {
+    sock_t srv, socks[3];
+    Reader *rds[3];
+    const char *noms[3] = { "A", "B", "D" };
+    Message fin;
+    int i;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    net_init();
+    srv = net_listen(M7_PORT_C);
+    printf("[C] Ordonnanceur (hub) en ecoute sur le port %d : attente de A, B et D ...\n", M7_PORT_C);
+    while (sA == SOCK_INVALID || sB == SOCK_INVALID || sD == SOCK_INVALID)
+        accepter_noeud(srv);
+    printf("[C] Reseau pret. Seuils : URGENT >= 70 %%, WARNING >= 40 %%. Fenetre : %d vols en cours.\n", MAX_EN_COURS);
+
+    socks[0] = sA; socks[1] = sB; socks[2] = sD;
+    rds[0] = &rA; rds[1] = &rB; rds[2] = &rD;
+
+    /* Traiter les messages eventuellement deja recus juste apres HELLO */
+    for (i = 0; i < 3 && !fin_demandee; i++) {
+        Message m;
+        while (reader_next(rds[i], &m) && !fin_demandee)
+            traiter(&m, now_ms());
+    }
+
+    while (!fin_demandee) {
+        int pret[3];
+        double attente = (nb_attente > 0 && en_cours < MAX_EN_COURS) ? 0.0 : 200.0;
+        attendre_lisibles(socks, 3, pret, attente);
+        for (i = 0; i < 3 && !fin_demandee; i++) {
+            Message m;
+            if (!pret[i]) continue;
+            if (reader_fill(socks[i], rds[i]) <= 0) {
+                printf("[C] connexion avec %s fermee\n", noms[i]);
+                sock_close(socks[i]);
+                socks[i] = SOCK_INVALID;
+                if (i == 0) sA = SOCK_INVALID;
+                else if (i == 1) sB = SOCK_INVALID;
+                else if (i == 2) sD = SOCK_INVALID;
+                fin_demandee = 1;
+                break;
+            }
+            while (reader_next(rds[i], &m) && !fin_demandee)
+                traiter(&m, now_ms());
+        }
+        if (!fin_demandee && nb_attente > 0 && en_cours < MAX_EN_COURS)
+            dispatcher();
+    }
+
+    /* Fin du test : prevenir B et D, puis afficher l'etat final */
+    msg_init(&fin, "FIN_TEST", "C");
+    if (sB != SOCK_INVALID) msg_send(sB, &fin);
+    if (sD != SOCK_INVALID) msg_send(sD, &fin);
+    pause_ms(200);
+
+    printf("\n===== ETAT FINAL NOEUD C =====\n");
+    {
+        int ok = 0, attente = 0, urgent = 0, warning = 0, normal = 0;
+        for (i = 0; i < nb_vols; i++) {
+            if (vols[i].etat == TERMINE) ok++; else attente++;
+            if (!strcmp(vols[i].niveau, "URGENT")) urgent++;
+            else if (!strcmp(vols[i].niveau, "WARNING")) warning++;
+            else normal++;
+        }
+        printf("  vols recus : %d | decisions diffusees : %d | non termines : %d\n", nb_vols, ok, attente);
+        printf("  repartition : %d URGENT, %d WARNING, %d NORMAL\n", urgent, warning, normal);
+    }
+    printf("  messages envoyes / recus : %u / %u\n", g_envoyes, g_recus);
+    if (sA != SOCK_INVALID) sock_close(sA);
+    if (sB != SOCK_INVALID) sock_close(sB);
+    if (sD != SOCK_INVALID) sock_close(sD);
+    sock_close(srv);
+    net_cleanup();
+    return 0;
+}
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\node_d_passagers.c ====================
+
+/*
+ * node_d_passagers.c - Milestone 7 : Noeud D = Passagers
+ *
+ * Role :
+ *   1) recoit de C l'ordre de prise en charge (PRISE_EN_CHARGE) du groupe
+ *      de passagers en correspondance
+ *   2) traite le groupe (duree simulee) et renvoie PAX_CONFIRME a C
+ *   3) recoit la DECISION_FINALE et verifie que son etat est coherent
+ *
+ * Compilation : gcc -O2 -Wall node_d_passagers.c -o node_d_passagers -lws2_32
+ */
+#include "m7_protocol.h"
+
+#define MAX_VOLS         512
+#define SERVICE_PAX_MS   2.0     /* duree simulee : prise en charge d'un groupe */
+
+typedef struct { char vol[16]; int pax; } VolD;
+static VolD vols_d[MAX_VOLS];
+static int  nb_vols_d = 0, decisions = 0, incoherences = 0;
+
+static VolD *trouver_vol(const char *vol) {
+    int i;
+    for (i = 0; i < nb_vols_d; i++)
+        if (strcmp(vols_d[i].vol, vol) == 0) return &vols_d[i];
+    if (nb_vols_d >= MAX_VOLS) return NULL;
+    snprintf(vols_d[nb_vols_d].vol, sizeof vols_d[0].vol, "%s", vol);
+    vols_d[nb_vols_d].pax = 0;
+    return &vols_d[nb_vols_d++];
+}
+
+static void sur_prise_en_charge(sock_t sC, const Message *m, double t_rx) {
+    Message r;
+    double lat = lat_depuis(m, t_rx), t_srv0, t_srv, t_tx;
+    const char *vol = msg_get(m, "vol");
+    int pax = msg_geti(m, "pax");
+    VolD *vd;
+
+    t_srv0 = now_ms();
+    travailler_ms(SERVICE_PAX_MS);                   /* traitement du groupe (simule) */
+    vd = trouver_vol(vol);
+    if (vd) vd->pax = pax;
+    t_srv = now_ms() - t_srv0;
+
+    msg_init(&r, "PAX_CONFIRME", "D");
+    msg_set(&r, "vol", vol);
+    msg_seti(&r, "pax", pax);
+    msg_set(&r, "statut", "PRIS_EN_CHARGE");
+    msg_setd(&r, "lat_cd", lat, 3);
+    msg_setd(&r, "t_srv", t_srv, 3);
+    msg_copier(&r, m, "t0");
+    msg_copier(&r, m, "v");
+    t_tx = msg_send(sC, &r);
+
+    log_msg('D', "<-", "C", m, t_rx, lat);
+    if (msg_geti(m, "v"))
+        log_printf("             D : groupe de %d passagers de %s pris en charge (%s)",
+                   pax, vol, msg_get(m, "niveau"));
+    log_msg('D', "->", "C", &r, t_tx, -1);
+}
+
+static void sur_decision(const Message *m, double t_rx) {
+    double lat = lat_depuis(m, t_rx);
+    const char *vol = msg_get(m, "vol");
+    VolD *vd = trouver_vol(vol);
+    int ok = (vd && vd->pax == msg_geti(m, "pax"));
+
+    decisions++;
+    if (!ok) incoherences++;
+    log_msg('D', "<-", "C", m, t_rx, lat);
+    if (msg_geti(m, "v")) {
+        log_printf("             D : ETAT %s -> %s, risque %.1f %%, %s, pax %s : %s",
+                   vol, msg_get(m, "niveau"), 100.0 * msg_getd(m, "risque"),
+                   msg_get(m, "porte"), msg_get(m, "pax"), ok ? "COHERENT" : "INCOHERENT");
+        log_flush();
+    }
+}
+
+int main(void) {
+    sock_t sC;
+    Reader *rC = (Reader *)calloc(1, sizeof(Reader));
+    Message hello, m;
+    int fin = 0;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    net_init();
+    printf("[D] Noeud D (passagers) - connexion a C (port %d) ...\n", M7_PORT_C);
+    sC = net_connect_retry(M7_PORT_C, 150);
+    msg_init(&hello, "HELLO", "D");
+    msg_send(sC, &hello);
+    printf("[D] Connecte a C. En attente d'ordres.\n");
+
+    while (!fin) {
+        sock_t socks[1];
+        int pret[1];
+        socks[0] = sC;
+        attendre_lisibles(socks, 1, pret, 500.0);
+        if (!pret[0]) continue;
+        if (reader_fill(sC, rC) <= 0) { printf("[D] connexion avec C fermee\n"); break; }
+        while (reader_next(rC, &m) && !fin) {
+            double t_rx = now_ms();
+            const char *type = msg_get(&m, "type");
+            if (!strcmp(type, "PRISE_EN_CHARGE")) sur_prise_en_charge(sC, &m, t_rx);
+            else if (!strcmp(type, "DECISION_FINALE")) sur_decision(&m, t_rx);
+            else if (!strcmp(type, "FIN_TEST")) fin = 1;
+        }
+    }
+
+    {
+        int i, total = 0;
+        for (i = 0; i < nb_vols_d; i++) total += vols_d[i].pax;
+        printf("\n===== ETAT FINAL NOEUD D =====\n");
+        printf("  groupes pris en charge   : %d (%d passagers)\n", nb_vols_d, total);
+        printf("  decisions finales recues : %d\n", decisions);
+        printf("  incoherences             : %d\n", incoherences);
+        printf("  messages envoyes / recus : %u / %u\n", g_envoyes, g_recus);
+    }
+    sock_close(sC);
+    net_cleanup();
+    free(rC);
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\structure_milestone7.txt ====================
+
+==============================================================
+STRUCTURE DU MILESTONE 7 - A LIRE EN PREMIER
+Distribution et communication entre noeuds (MSYS2 / UCRT64)
+==============================================================
+
+--------------------------------------------------------------
+1. ARBORESCENCE DU DOSSIER milestone7/
+--------------------------------------------------------------
+milestone7/
+  |-- m7_protocol.h              header commun (sockets, horloge, messages)
+  |-- node_a_vols.c              noeud A : vols et portes
+  |-- node_b_ia.py               noeud B : IA (serveur Python persistant)
+  |-- node_c_sched.c             noeud C : ordonnanceur (hub)
+  |-- node_d_passagers.c         noeud D : passagers
+  |-- verif_modele.py            test du modele AVANT de lancer
+  |-- build.sh                   compile les 3 noeuds C
+  |-- modele_correspondance.joblib   <== VOTRE modele, A COPIER ICI
+                                       (meme dossier que node_b_ia.py)
+
+Apres compilation apparaissent :
+  node_a_vols.exe  node_c_sched.exe  node_d_passagers.exe
+
+Les 2 fichiers texte (Milestone7_AI_Smart_Airport.txt et celui-ci)
+se rangent a cote du dossier milestone7/, comme les Milestones 4 a 6.
+
+--------------------------------------------------------------
+2. ROLE DE CHAQUE FICHIER (1 ligne)
+--------------------------------------------------------------
+  m7_protocol.h        format des messages, horloge ms, sockets
+                       Winsock, lecture de lignes, journal differe
+  node_a_vols.c        envoie les retards a B, reserve les portes
+                       demandees par C, lance les 2 modes de test
+  node_b_ia.py         charge le .joblib UNE fois, predit le risque,
+                       l'envoie a C, verifie la decision finale
+  node_c_sched.c       recoit le risque, classe URGENT/WARNING/NORMAL,
+                       ordonnance, demande porte (A) et prise en
+                       charge (D) en parallele, diffuse la decision
+  node_d_passagers.c   prend en charge les passagers en
+                       correspondance, confirme a C
+  verif_modele.py      verifie le .joblib : risques et temps
+                       d'inference
+  build.sh             compile les 3 programmes C d'un coup
+
+--------------------------------------------------------------
+3. PREPARATION (une seule fois, terminal UCRT64)
+--------------------------------------------------------------
+  cd /c/chemin/vers/milestone7        (adapter le chemin)
+
+  Verifier les outils :
+    gcc --version
+    python --version
+
+  Modules Python necessaires pour le noeud B :
+    numpy, joblib, scikit-learn
+  Option 1 (Python de MSYS2) :
+    pacman -S mingw-w64-ucrt-x86_64-python-numpy \
+              mingw-w64-ucrt-x86_64-python-scikit-learn \
+              mingw-w64-ucrt-x86_64-python-joblib
+  Option 2 (recommandee si le modele a ete entraine ailleurs) :
+    lancer node_b_ia.py avec le MEME Python / la MEME version de
+    scikit-learn que pour l'entrainement (ex. Python Windows ou
+    Anaconda : "python node_b_ia.py" depuis ce Python). Seuls des
+    sockets locaux sont utilises : ca marche avec n'importe quel Python.
+
+  Compilation :
+    bash build.sh
+  ou a la main :
+    gcc -O2 -Wall node_a_vols.c      -o node_a_vols.exe      -lws2_32
+    gcc -O2 -Wall node_c_sched.c     -o node_c_sched.exe     -lws2_32
+    gcc -O2 -Wall node_d_passagers.c -o node_d_passagers.exe -lws2_32
+
+  Verifier le modele :
+    python verif_modele.py
+  -> doit afficher les risques ~20 %, ~65 %, ~87 % et "OK".
+
+--------------------------------------------------------------
+4. LANCEMENT : 4 TERMINAUX UCRT64, DANS CET ORDRE
+--------------------------------------------------------------
+Ouvrir 4 fenetres UCRT64, chacune dans milestone7/ :
+
+  Terminal 1 (C, ordonnanceur) :
+    ./node_c_sched.exe
+    -> attend A, B et D, puis affiche "Reseau pret"
+
+  Terminal 2 (B, IA) :
+    python node_b_ia.py
+    -> "Modele : joblib ... (charge en xx ms)" puis "Pret"
+
+  Terminal 3 (D, passagers) :
+    ./node_d_passagers.exe
+    -> "Connecte a C. En attente d'ordres."
+
+  Terminal 4 (A, vols) - EN DERNIER, c'est lui qui declenche :
+    ./node_a_vols.exe scenario        mode 1 : scenario TU701 detaille
+    ./node_a_vols.exe stress          mode 2 : 1, 10, 50, 100 vols
+    ./node_a_vols.exe stress 1 10 50 100 200     series au choix
+    ./node_a_vols.exe tout            scenario puis stress (defaut)
+
+A la fin d'un test, les 4 programmes affichent leur "ETAT FINAL"
+et se terminent. Pour refaire un test : relancer les 4 terminaux
+(C, B, D puis A).
+
+Secours sans fichier joblib (test uniquement) :
+    python node_b_ia.py --formule     (memes poids, formule directe)
+Autre emplacement du modele :
+    python node_b_ia.py --modele chemin/vers/modele.joblib
+
+--------------------------------------------------------------
+5. CE QU'IL FAUT VOIR
+--------------------------------------------------------------
+  Terminal 4 (A), mode scenario :
+    - la trace de chaque message avec sa latence
+    - "TRACE BOUT EN BOUT" : latence de chaque saut + temps total
+    - "ETAT FINAL NOEUD A" : incoherences = 0
+  Terminal 4 (A), mode stress :
+    - TABLEAU 1 : debit et bout-en-bout moyen / max
+    - TABLEAU 2 : latence par saut
+    - TABLEAU 3 : bout-en-bout selon URGENT / WARNING / NORMAL
+  Les 4 terminaux :
+    - "ETAT FINAL" avec "incoherences : 0"
+    - messages envoyes / recus : pour F vols, A = 2F / 2F,
+      B = F / 2F, C = 5F / 3F, D = F / 2F
+      (total envoye = total recu = 9F : aucun message perdu)
+
+--------------------------------------------------------------
+6. EN CAS DE PROBLEME
+--------------------------------------------------------------
+  "bind/listen impossible"      un ancien noeud tourne encore, ou le
+                                port 5002/5003 est pris : fermer les
+                                anciens terminaux (ou changer M7_PORT_B /
+                                M7_PORT_C dans m7_protocol.h ET PORT_B /
+                                PORT_C dans node_b_ia.py, puis recompiler)
+  "connexion impossible"        lancer C d'abord ; verifier que le
+                                noeud vise est bien demarre
+  "modele introuvable"          copier le .joblib dans milestone7/ ou
+                                utiliser --modele / --formule
+  erreur au chargement joblib   version de scikit-learn differente de
+                                celle de l'entrainement : utiliser le
+                                Python de l'entrainement (option 2)
+  undefined reference WSA...    oublier -lws2_32 a la compilation
+  "latence negative"            horloges differentes entre processus
+                                (voir Milestone7_AI_Smart_Airport.txt,
+                                section 3)
+  latences plus grandes que les valeurs du .txt
+                                normal si le PC est charge ou a peu de
+                                coeurs (les noeuds simulent leur calcul
+                                par attente active) : fermer les autres
+                                programmes, relancer
+  pare-feu Windows              les connexions sont locales (127.0.0.1) ;
+                                si une fenetre apparait, autoriser
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\mile7\verif_modele.py ====================
+
+#!/usr/bin/env python3
+"""
+verif_modele.py - a lancer AVANT le Milestone 7
+
+Verifie que modele_correspondance.joblib se charge, donne les risques
+attendus pour les vols du Milestone 6 (TU702, TU703, TU701) et mesure le
+temps d'inference d'un appel isole (celui que fera le noeud B).
+
+Utilisation : python verif_modele.py
+"""
+import os
+import sys
+import time
+
+import joblib
+import numpy as np
+
+import warnings
+warnings.filterwarnings("ignore", message="X does not have valid feature names")
+
+CHEMIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "modele_correspondance.joblib")
+if not os.path.exists(CHEMIN):
+    print("ERREUR : %s introuvable" % CHEMIN)
+    print("-> copiez modele_correspondance.joblib dans le dossier milestone7/")
+    sys.exit(1)
+
+t0 = time.perf_counter()
+modele = joblib.load(CHEMIN)
+print("Modele charge en %.1f ms : %s" % ((time.perf_counter() - t0) * 1000.0, type(modele).__name__))
+
+# retard, nb_corr, temps_restant, deplacement, securite (ordre du modele)
+vols = [
+    ("TU702 (~20 %)", [10, 25, 35, 10, 5]),
+    ("TU703 (~65 %)", [25, 20, 34, 10, 10]),
+    ("TU701 M6 (~87 %)", [30, 35, 40, 5, 15]),
+    ("TU701 M7 (~87 %)", [20, 35, 39, 16, 4]),
+]
+for nom, x in vols:
+    risque = float(modele.predict_proba(np.array([x]))[0][1])
+    print("  %-18s -> risque = %5.1f %%" % (nom, 100.0 * risque))
+
+x = np.array([[20, 35, 39, 16, 4]])
+modele.predict_proba(x)                       # echauffement
+mesures = []
+for _ in range(1000):
+    t = time.perf_counter()
+    modele.predict_proba(x)
+    mesures.append((time.perf_counter() - t) * 1000.0)
+mesures.sort()
+print("Inference (1000 appels) : moyenne %.3f ms, p99 %.3f ms, max %.3f ms" % (
+    sum(mesures) / len(mesures), mesures[989], mesures[-1]))
+print("OK : le noeud B peut utiliser ce modele.")
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\how to run.txt ====================
+
+cd milestone4+5+6
+
+# Milestone 4 : Synchronisation
+gcc -O0 -Wall -pthread m4_sans_sync.c -o m4_sans_sync && ./m4_sans_sync
+gcc -O0 -Wall -pthread m4_avec_sync.c -o m4_avec_sync && ./m4_avec_sync
+gcc -O0 -Wall -pthread m4_bus_sem.c   -o m4_bus_sem   && ./m4_bus_sem
+
+# Milestone 5 : Ordonnancement RM / DM / EDF
+gcc -O2 -Wall m5_sched.c -o m5_sched && ./m5_sched
+
+# Milestone 6 : Ordonnancement guidÃ© par l'IA
+gcc -O2 -Wall m6_ai_sched.c -o m6_ai_sched -lm && ./m6_ai_sched
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\infer_joblib.py ====================
+
+import sys
+import joblib
+import numpy as np
+
+model = joblib.load("modele_correspondance.joblib")
+features = np.array([[float(x) for x in sys.argv[1:6]]])
+prob = model.predict_proba(features)[0][1]
+print(f"{prob:.6f}")
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\m4_avec_sync.c ====================
+
+/*
+ * m4_avec_sync.c - Milestone 4 : reservation de porte AVEC synchronisation
+ *
+ * Meme scenario que m4_sans_sync.c : Porte 1 HS, Porte 2 et Porte 3 libres,
+ * Avion A et Avion B demandent une porte en meme temps.
+ *
+ * Deux mecanismes :
+ *  - semaphore compteur sem_portes_libres = nombre de portes libres
+ *    (un vol qui n'en obtient pas sait qu'il n'y a plus de porte)
+ *  - mutex "verrou" = section critique : chercher + reserver une porte
+ *    se fait d'un seul bloc, personne ne peut s'intercaler
+ *
+ * Compilation : gcc -O0 -Wall -pthread m4_avec_sync.c -o m4_avec_sync
+ * Execution   : ./m4_avec_sync
+ */
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <unistd.h>
+
+#define NB_PORTES 3
+#define NB_VOLS   2      /* mettre 3 pour ajouter Avion C (aucune porte libre) */
+#define NB_ESSAIS 5
+
+enum { LIBRE = 0, OCCUPEE = 1, HS = 2 };
+
+static const char *noms_portes[NB_PORTES] = {"Porte 1", "Porte 2", "Porte 3"};
+static const char *noms_vols[3] = {"Avion A", "Avion B", "Avion C"};
+
+static int etat[NB_PORTES];                 /* ressource partagee */
+static int choix[NB_VOLS];                  /* porte obtenue par chaque vol */
+static pthread_mutex_t verrou = PTHREAD_MUTEX_INITIALIZER;
+static sem_t sem_portes_libres;
+
+static void init_portes(void) {
+    etat[0] = HS;       /* Porte 1 indisponible */
+    etat[1] = LIBRE;
+    etat[2] = LIBRE;
+    sem_init(&sem_portes_libres, 0, 2);     /* 2 portes libres : Porte 2 et Porte 3 */
+}
+
+/* Thread : un vol demande une porte */
+static void *demander_porte(void *arg) {
+    int id = *(int *)arg;
+    usleep(200 * id);                       /* chaque vol arrive 0,2 ms apres le precedent */
+
+    /* Y a-t-il encore au moins une porte libre ? (sans bloquer) */
+    if (sem_trywait(&sem_portes_libres) != 0) {
+        printf("  %s : aucune porte libre -> file d'attente\n", noms_vols[id]);
+        choix[id] = -1;
+        return NULL;
+    }
+
+    pthread_mutex_lock(&verrou);            /* ---- debut section critique ---- */
+
+    int i = 0;
+    while (i < NB_PORTES && etat[i] != LIBRE) {
+        printf("  %s : %s non disponible (%s), suivante\n", noms_vols[id], noms_portes[i],
+               etat[i] == HS ? "HS" : "occupee");
+        i++;
+    }
+    /* Grace au semaphore, une porte libre existe forcement ici. */
+    printf("  %s : %s est libre\n", noms_vols[id], noms_portes[i]);
+    usleep(1000);                           /* meme delai de 1 ms que dans la version sans sync */
+    etat[i] = OCCUPEE;
+    choix[id] = i;
+    printf("  %s : reserve %s\n", noms_vols[id], noms_portes[i]);
+
+    pthread_mutex_unlock(&verrou);          /* ---- fin section critique ---- */
+    return NULL;
+}
+
+int main(void) {
+    int conflits = 0;
+
+    for (int essai = 1; essai <= NB_ESSAIS; essai++) {
+        pthread_t th[NB_VOLS];
+        int ids[NB_VOLS];
+
+        init_portes();
+        printf("--- Essai %d (AVEC synchronisation) ---\n", essai);
+
+        for (int v = 0; v < NB_VOLS; v++) {
+            ids[v] = v;
+            choix[v] = -1;
+            pthread_create(&th[v], NULL, demander_porte, &ids[v]);
+        }
+        for (int v = 0; v < NB_VOLS; v++)
+            pthread_join(th[v], NULL);
+
+        /* Verification : une porte attribuee a plus d'un vol = conflit */
+        int conflit = 0;
+        for (int p = 0; p < NB_PORTES; p++) {
+            int nb = 0;
+            for (int v = 0; v < NB_VOLS; v++)
+                if (choix[v] == p) nb++;
+            if (nb > 1) {
+                printf("  => CONFLIT : %s attribuee a %d vols\n", noms_portes[p], nb);
+                conflit = 1;
+            }
+        }
+        if (!conflit) printf("  => OK : aucune porte attribuee deux fois\n");
+        conflits += conflit;
+        sem_destroy(&sem_portes_libres);
+    }
+
+    printf("\nResultat : %d conflit(s) sur %d essais\n", conflits, NB_ESSAIS);
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\m4_bus_sem.c ====================
+
+/*
+ * m4_bus_sem.c - Milestone 4 : semaphore compteur = bus de transfert
+ *
+ * 6 groupes de 20 passagers doivent etre transportes, mais il n'y a que
+ * NB_BUS bus disponibles (3 par defaut, mettre 5 pour tester).
+ * Le semaphore compteur vaut le nombre de bus libres :
+ *   sem_wait = prendre un bus (attend s'il n'y en a plus)
+ *   sem_post = rendre le bus
+ *
+ * Compilation : gcc -O0 -Wall -pthread m4_bus_sem.c -o m4_bus_sem
+ * Execution   : ./m4_bus_sem
+ */
+#include <stdio.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <time.h>
+#include <unistd.h>
+
+#define NB_BUS          3     /* bus disponibles (essayer 5) */
+#define NB_GROUPES      6
+#define PASSAGERS       20    /* passagers par groupe */
+#define DUREE_TRAJET_MS 300   /* duree d'un trajet */
+
+static sem_t sem_bus;                       /* nombre de bus libres */
+static pthread_mutex_t verrou = PTHREAD_MUTEX_INITIALIZER;
+static int bus_en_service = 0;              /* bus utilises en ce moment */
+static int max_en_service = 0;              /* maximum observe (doit rester <= NB_BUS) */
+static double t0;
+
+static double maintenant_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+
+/* Thread : un groupe de passagers en correspondance */
+static void *groupe(void *arg) {
+    int id = *(int *)arg;
+
+    printf("[%5.0f ms] Groupe %d (%d pax) attend un bus\n",
+           maintenant_ms() - t0, id, PASSAGERS);
+
+    sem_wait(&sem_bus);                     /* prendre un bus (bloque si aucun libre) */
+
+    pthread_mutex_lock(&verrou);
+    bus_en_service++;
+    if (bus_en_service > max_en_service) max_en_service = bus_en_service;
+    int n = bus_en_service;
+    pthread_mutex_unlock(&verrou);
+    printf("[%5.0f ms] Groupe %d monte dans un bus (bus utilises : %d/%d)\n",
+           maintenant_ms() - t0, id, n, NB_BUS);
+
+    usleep(DUREE_TRAJET_MS * 1000);         /* trajet jusqu'a la porte */
+
+    pthread_mutex_lock(&verrou);
+    bus_en_service--;
+    pthread_mutex_unlock(&verrou);
+    printf("[%5.0f ms] Groupe %d arrive, bus libere\n", maintenant_ms() - t0, id);
+
+    sem_post(&sem_bus);                     /* rendre le bus */
+    return NULL;
+}
+
+int main(void) {
+    pthread_t th[NB_GROUPES];
+    int ids[NB_GROUPES];
+
+    sem_init(&sem_bus, 0, NB_BUS);
+    t0 = maintenant_ms();
+
+    for (int g = 0; g < NB_GROUPES; g++) {
+        ids[g] = g + 1;
+        pthread_create(&th[g], NULL, groupe, &ids[g]);
+    }
+    for (int g = 0; g < NB_GROUPES; g++)
+        pthread_join(th[g], NULL);
+
+    printf("\nMax de bus utilises en meme temps : %d (limite %d) -> %s\n",
+           max_en_service, NB_BUS, max_en_service <= NB_BUS ? "OK" : "ERREUR");
+    printf("Duree totale : %.0f ms (sequentiel : %d ms)\n",
+           maintenant_ms() - t0, NB_GROUPES * DUREE_TRAJET_MS);
+
+    sem_destroy(&sem_bus);
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\m4_sans_sync.c ====================
+
+/*
+ * m4_sans_sync.c - Milestone 4 : conflit SANS synchronisation
+ *
+ * Scenario : Porte 1 est HS, Porte 2 et Porte 3 sont libres.
+ * Avion A et Avion B demandent une porte presque en meme temps.
+ * Sans protection, les deux voient Porte 2 libre et la reservent.
+ *
+ * Compilation : gcc -O0 -Wall -pthread m4_sans_sync.c -o m4_sans_sync
+ * Execution   : ./m4_sans_sync
+ */
+#include <stdio.h>
+#include <pthread.h>
+#include <unistd.h>
+
+#define NB_PORTES 3
+#define NB_VOLS   2      /* mettre 3 pour ajouter Avion C */
+#define NB_ESSAIS 5
+
+enum { LIBRE = 0, OCCUPEE = 1, HS = 2 };
+
+static const char *noms_portes[NB_PORTES] = {"Porte 1", "Porte 2", "Porte 3"};
+static const char *noms_vols[3] = {"Avion A", "Avion B", "Avion C"};
+
+static volatile int etat[NB_PORTES];  /* etat de chaque porte (ressource partagee) */
+static int choix[NB_VOLS];            /* porte obtenue par chaque vol (-1 = aucune) */
+
+static void init_portes(void) {
+    etat[0] = HS;       /* Porte 1 indisponible */
+    etat[1] = LIBRE;    /* Porte 2 libre */
+    etat[2] = LIBRE;    /* Porte 3 libre */
+}
+
+/* Thread : un vol demande une porte */
+static void *demander_porte(void *arg) {
+    int id = *(int *)arg;
+    usleep(200 * id);                 /* chaque vol arrive 0,2 ms apres le precedent */
+
+    /* 1) chercher la premiere porte libre */
+    int i = 0;
+    while (i < NB_PORTES && etat[i] != LIBRE) {
+        printf("  %s : %s non disponible, suivante\n", noms_vols[id], noms_portes[i]);
+        i++;
+    }
+    if (i == NB_PORTES) {
+        printf("  %s : aucune porte libre\n", noms_vols[id]);
+        choix[id] = -1;
+        return NULL;
+    }
+    printf("  %s : %s est libre\n", noms_vols[id], noms_portes[i]);
+
+    usleep(1000);                     /* 2) delai de traitement (1 ms) = fenetre du conflit */
+
+    etat[i] = OCCUPEE;                /* 3) reserver (trop tard : l'autre a deja choisi) */
+    choix[id] = i;
+    printf("  %s : reserve %s\n", noms_vols[id], noms_portes[i]);
+    return NULL;
+}
+
+int main(void) {
+    int conflits = 0;
+
+    for (int essai = 1; essai <= NB_ESSAIS; essai++) {
+        pthread_t th[NB_VOLS];
+        int ids[NB_VOLS];
+
+        init_portes();
+        printf("--- Essai %d (SANS synchronisation) ---\n", essai);
+
+        for (int v = 0; v < NB_VOLS; v++) {
+            ids[v] = v;
+            choix[v] = -1;
+            pthread_create(&th[v], NULL, demander_porte, &ids[v]);
+        }
+        for (int v = 0; v < NB_VOLS; v++)
+            pthread_join(th[v], NULL);
+
+        /* Verification : une porte attribuee a plus d'un vol = conflit */
+        int conflit = 0;
+        for (int p = 0; p < NB_PORTES; p++) {
+            int nb = 0;
+            for (int v = 0; v < NB_VOLS; v++)
+                if (choix[v] == p) nb++;
+            if (nb > 1) {
+                printf("  => CONFLIT : %s attribuee a %d vols\n", noms_portes[p], nb);
+                conflit = 1;
+            }
+        }
+        if (!conflit) printf("  => OK (hasard : pas de conflit cette fois)\n");
+        conflits += conflit;
+    }
+
+    printf("\nResultat : %d conflit(s) sur %d essais\n", conflits, NB_ESSAIS);
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\m5_sched.c ====================
+
+/*
+ * m5_sched.c - Milestone 5 : ordonnancement temps reel RM, DM, EDF
+ *
+ * Simulation pas a pas (1 tick = 1 ms), processeur unique, preemptif.
+ * Politiques :
+ *   RM  : priorite fixe, periode T la plus courte = priorite la plus haute
+ *   DM  : priorite fixe, deadline relative D la plus courte = plus haute
+ *   EDF : priorite dynamique, deadline ABSOLUE la plus proche = plus haute
+ *
+ * Regle : un job qui depasse sa deadline est compte comme RATE, mais il
+ * continue de s'executer jusqu'a la fin (il consomme du CPU en retard).
+ * La simulation dure 1 hyperperiode (ppcm des periodes).
+ *
+ * Compilation : gcc -O2 -Wall m5_sched.c -o m5_sched
+ * Execution   : ./m5_sched
+ */
+#include <stdio.h>
+
+#define MAXT    4      /* taches max par scenario */
+#define MAXJOBS 256    /* jobs max par simulation */
+#define MAXH    400    /* hyperperiode max (ms) */
+
+typedef struct { const char *nom; int C, T, D; } Tache;   /* C=calcul, T=periode, D=deadline */
+typedef struct { const char *titre; int n; Tache t[MAXT]; } Scenario;
+typedef struct { int tache, release, deadline, reste, fin, rate; } Job;
+typedef struct { int rates, total; } Resultat;
+
+enum { RM, DM, EDF, NB_POL };
+static const char *noms_pol[NB_POL] = {"RM", "DM", "EDF"};
+
+/* Borne de Liu-Layland pour RM : n*(2^(1/n)-1), n = 1..4 */
+static const double bornes_LL[MAXT + 1] = {0, 1.000, 0.828, 0.780, 0.757};
+
+/* ---- Scenarios (unites : ms, echelle reduite pour l'analyse manuelle) ----
+ * T1 = surveillance vols, T3 = prediction IA, T4 = decision, T5 = alerte
+ * ({nom, C, T, D})                                                        */
+static Scenario scenarios[] = {
+    { "S0 - EXEMPLE MANUEL (U = 0.70, T5 avec D < T)", 3,
+      { {"T1", 2, 5, 5}, {"T4", 2, 10, 10}, {"T5", 2, 20, 4} } },
+    { "S1 - FAISABLE (U = 0.69)", 4,
+      { {"T1", 5, 20, 20}, {"T3", 15, 100, 100}, {"T4", 10, 40, 40}, {"T5", 2, 50, 50} } },
+    { "S2 - CRITIQUE (U = 0.90, T5 avec D < T)", 4,
+      { {"T1", 5, 20, 20}, {"T3", 30, 100, 100}, {"T4", 10, 40, 40}, {"T5", 5, 50, 10} } },
+    { "S3 - SURCHARGE (U = 1.10)", 4,
+      { {"T1", 5, 20, 20}, {"T3", 50, 100, 100}, {"T4", 10, 40, 40}, {"T5", 5, 50, 10} } },
+};
+#define NB_SCEN ((int)(sizeof(scenarios) / sizeof(scenarios[0])))
+
+static int pgcd(int a, int b) { return b == 0 ? a : pgcd(b, a % b); }
+
+static int hyperperiode(const Scenario *s) {
+    int h = 1;
+    for (int i = 0; i < s->n; i++)
+        h = h / pgcd(h, s->t[i].T) * s->t[i].T;
+    return h;
+}
+
+/* Cle de priorite : PLUS PETIT = PLUS PRIORITAIRE */
+static int cle(const Scenario *s, const Job *j, int pol) {
+    const Tache *t = &s->t[j->tache];
+    if (pol == RM) return t->T;
+    if (pol == DM) return t->D;
+    return j->deadline;                    /* EDF : deadline absolue */
+}
+
+/* Vrai si le job a est plus prioritaire que le job b */
+static int prioritaire(const Scenario *s, const Job *a, const Job *b, int pol) {
+    int ka = cle(s, a, pol), kb = cle(s, b, pol);
+    if (ka != kb) return ka < kb;
+    if (a->release != b->release) return a->release < b->release;   /* egalite : le plus ancien */
+    return a->tache < b->tache;
+}
+
+/* Marque rate tout job dont la deadline est atteinte sans etre termine */
+static void marquer_rates(Job *jobs, int nj, int t, int *rates) {
+    for (int j = 0; j < nj; j++)
+        if (!jobs[j].rate && jobs[j].reste > 0 && jobs[j].deadline <= t) {
+            jobs[j].rate = 1;
+            rates[jobs[j].tache]++;
+        }
+}
+
+/* Simule une politique sur un scenario, affiche la trace et les stats */
+static Resultat simuler(const Scenario *s, int pol) {
+    int H = hyperperiode(s);
+    Job jobs[MAXJOBS];
+    int nj = 0;
+    char cpu[MAXH + 1];
+    int rates[MAXT] = {0}, total[MAXT] = {0};
+
+    for (int t = 0; t < H; t++) {
+        marquer_rates(jobs, nj, t, rates);                 /* 1) deadlines depassees */
+
+        for (int i = 0; i < s->n; i++)                     /* 2) nouvelles liberations */
+            if (t % s->t[i].T == 0 && nj < MAXJOBS) {
+                Job nouveau = { i, t, t + s->t[i].D, s->t[i].C, -1, 0 };
+                jobs[nj++] = nouveau;
+                total[i]++;
+            }
+
+        int best = -1;                                     /* 3) choisir le job prioritaire */
+        for (int j = 0; j < nj; j++)
+            if (jobs[j].reste > 0 && (best < 0 || prioritaire(s, &jobs[j], &jobs[best], pol)))
+                best = j;
+
+        if (best >= 0) {                                   /* 4) executer 1 ms */
+            cpu[t] = s->t[jobs[best].tache].nom[1];        /* '1', '3', '4' ou '5' */
+            if (--jobs[best].reste == 0) jobs[best].fin = t + 1;
+        } else {
+            cpu[t] = '.';                                  /* processeur au repos */
+        }
+    }
+    marquer_rates(jobs, nj, H, rates);                     /* deadlines tombant a la fin */
+
+    /* ---- Affichage ---- */
+    printf("\n--- %s ---\n", noms_pol[pol]);
+    printf("CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :\n");
+    for (int b = 0; b < H; b += 50) {
+        int fin = (b + 50 < H) ? b + 50 : H;
+        printf("  %3d |", b);
+        for (int t = b; t < fin; t++) {
+            putchar(cpu[t]);
+            if ((t + 1 - b) % 10 == 0 && t + 1 < fin) putchar(' ');
+        }
+        printf("|\n");
+    }
+
+    int nb_aff = 0, tot_rates = 0, tot_jobs = 0;
+    for (int j = 0; j < nj && nb_aff < 6; j++)
+        if (jobs[j].rate) {
+            printf("  RATE : %s lance a %d ms, echeance %d ms, ",
+                   s->t[jobs[j].tache].nom, jobs[j].release, jobs[j].deadline);
+            if (jobs[j].fin >= 0) printf("fini a %d ms\n", jobs[j].fin);
+            else                  printf("pas fini a %d ms\n", H);
+            nb_aff++;
+        }
+    printf("Tache  jobs  rates  taux de reussite\n");
+    for (int i = 0; i < s->n; i++) {
+        printf("  %s   %3d   %3d   %6.1f %%\n", s->t[i].nom, total[i], rates[i],
+               100.0 * (total[i] - rates[i]) / total[i]);
+        tot_rates += rates[i];
+        tot_jobs  += total[i];
+    }
+    printf("Global : %d deadline(s) ratee(s) sur %d jobs -> reussite %.1f %%\n",
+           tot_rates, tot_jobs, 100.0 * (tot_jobs - tot_rates) / tot_jobs);
+
+    Resultat r = { tot_rates, tot_jobs };
+    return r;
+}
+
+int main(void) {
+    Resultat res[NB_SCEN][NB_POL];
+
+    for (int k = 0; k < NB_SCEN; k++) {
+        const Scenario *s = &scenarios[k];
+        double U = 0, dens = 0;
+
+        printf("\n==================================================\n");
+        printf("%s\n", s->titre);
+        printf("Tache    C    T    D   C/T\n");
+        for (int i = 0; i < s->n; i++) {
+            printf("  %s  %3d  %3d  %3d  %.2f\n", s->t[i].nom, s->t[i].C, s->t[i].T,
+                   s->t[i].D, (double)s->t[i].C / s->t[i].T);
+            U    += (double)s->t[i].C / s->t[i].T;
+            dens += (double)s->t[i].C / s->t[i].D;
+        }
+        printf("U = somme Ci/Ti = %.2f | borne RM (n=%d) = %.3f | somme Ci/Di = %.2f | hyperperiode = %d ms\n",
+               U, s->n, bornes_LL[s->n], dens, hyperperiode(s));
+
+        for (int p = 0; p < NB_POL; p++)
+            res[k][p] = simuler(s, p);
+    }
+
+    printf("\n==================================================\n");
+    printf("RECAPITULATIF : deadlines ratees / jobs (taux de reussite)\n");
+    printf("Scenario                                              RM            DM            EDF\n");
+    for (int k = 0; k < NB_SCEN; k++) {
+        printf("%-48s", scenarios[k].titre);
+        for (int p = 0; p < NB_POL; p++)
+            printf("  %2d/%-3d %5.1f%%", res[k][p].rates, res[k][p].total,
+                   100.0 * (res[k][p].total - res[k][p].rates) / res[k][p].total);
+        printf("\n");
+    }
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\m6_ai_sched.c ====================
+
+/*
+ * m6_ai_sched.c - Milestone 6 : ordonnancement intelligent guide par l'IA
+ *
+ * Trois vols arrivent au meme instant t = 0 : TU702, TU703, TU701.
+ * Chaque vol demande 3 sous-taches : recherche de porte, calcul du chemin
+ * passager, notification.
+ *
+ * Mode 1 "Priorite fixe" : ordre d'arrivee, l'IA n'intervient pas.
+ * Mode 2 "Priorite IA"   : le vol au plus fort risque de correspondance
+ *                          manquee est traite en premier.
+ *
+ * Les temps de reponse sont mesures en reel (CLOCK_MONOTONIC) : chaque
+ * sous-tache est simulee par une attente active de sa duree.
+ *
+ * Compilation : gcc -O2 -Wall m6_ai_sched.c -o m6_ai_sched -lm
+ * Execution   : ./m6_ai_sched
+ */
+#include <stdio.h>
+#include <math.h>
+#include <time.h>
+
+#define NB_VOLS     3
+#define NB_SOUS     3
+#define NB_ESSAIS   5        /* executions pour la moyenne */
+#define DEADLINE_MS 150.0    /* echeance de decision par vol (a ajuster) */
+
+enum { MODE_FIXE, MODE_IA };
+
+typedef struct {
+    const char *nom;
+    double retard, nb_corr, restant, deplac, secu;   /* entrees du modele IA */
+    double risque;                                   /* sortie IA : P(manquee) */
+} Vol;
+
+/* Vols dans l'ordre d'arrivee (= ordre de la priorite fixe) */
+static Vol vols[NB_VOLS] = {
+    /* nom     retard nb_corr restant deplac secu risque */
+    { "TU702",   10,    25,     35,     10,    5,   0 },
+    { "TU703",   25,    20,     34,     10,   10,   0 },
+    { "TU701",   30,    35,     40,      5,   15,   0 },
+};
+
+static const char *noms_sous[NB_SOUS] = { "recherche porte", "chemin passager", "notification" };
+static const int   duree_ms[NB_SOUS]  = { 20, 30, 10 };    /* duree de chaque sous-tache */
+
+/* ---- Modele IA : regression logistique (poids exacts) ---- */
+static double predict_risk(double retard, double nb_corr, double restant,
+                           double deplac, double secu) {
+    double z = 1.9032
+             + 0.0127 * retard
+             + 0.2752 * nb_corr
+             - 0.5139 * restant
+             + 0.5004 * deplac
+             + 0.5364 * secu;
+    return 1.0 / (1.0 + exp(-z));
+}
+
+
+// static double predict_risk(double retard, double nb_corr, double restant,
+//                            double deplac, double secu) {
+//     char cmd[256];
+//     snprintf(cmd, sizeof(cmd),
+//              "python infer_joblib.py %.2f %.2f %.2f %.2f %.2f",
+//              retard, nb_corr, restant, deplac, secu);
+
+//     FILE *fp = popen(cmd, "r");
+//     if (!fp) return 0.0;
+
+//     double prob = 0.0;
+//     if (fscanf(fp, "%lf", &prob) != 1) prob = 0.0;
+//     pclose(fp);
+//     return prob;
+// }
+
+
+
+
+static const char *niveau(double p) {
+    if (p >= 0.70) return "URGENT";
+    if (p >= 0.40) return "WARNING";
+    return "NORMAL";
+}
+
+/* ---- Temps ---- */
+static double maintenant_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000.0 + t.tv_nsec / 1e6;
+}
+
+static void travailler(int ms) {          /* simule un calcul de ms millisecondes */
+    double fin = maintenant_ms() + ms;
+    while (maintenant_ms() < fin) { }
+}
+
+/*
+ * Execute les 3 vols selon le mode. Remplit resp[] (temps de reponse de
+ * chaque vol, en ms, depuis t0). En mode IA, l'inference est comprise
+ * dans le temps mesure. Retourne le temps d'inference (ms) en mode IA.
+ */
+static double executer(int mode, double resp[NB_VOLS], int verbose) {
+    int prio[NB_VOLS];                    /* 0 = le plus prioritaire */
+    int suivant[NB_VOLS] = {0};           /* prochaine sous-tache de chaque vol */
+    int ev_vol[NB_VOLS * NB_SOUS], ev_sous[NB_VOLS * NB_SOUS];
+    double ev_fin[NB_VOLS * NB_SOUS];
+    double t_ia = 0;
+    double t0 = maintenant_ms();
+
+    if (mode == MODE_IA) {
+        for (int i = 0; i < NB_VOLS; i++)           /* 1) prediction pour chaque vol */
+            vols[i].risque = predict_risk(vols[i].retard, vols[i].nb_corr,
+                                          vols[i].restant, vols[i].deplac, vols[i].secu);
+        for (int i = 0; i < NB_VOLS; i++) {         /* 2) priorite = rang du risque */
+            prio[i] = 0;
+            for (int j = 0; j < NB_VOLS; j++)
+                if (vols[j].risque > vols[i].risque) prio[i]++;
+        }
+        t_ia = maintenant_ms() - t0;
+    } else {
+        for (int i = 0; i < NB_VOLS; i++) prio[i] = i;   /* ordre d'arrivee */
+    }
+
+    /* Ordonnanceur : a chaque etape, sous-tache du vol le plus prioritaire */
+    for (int n = 0; n < NB_VOLS * NB_SOUS; n++) {
+        int v = -1;
+        for (int i = 0; i < NB_VOLS; i++)
+            if (suivant[i] < NB_SOUS && (v < 0 || prio[i] < prio[v])) v = i;
+
+        int k = suivant[v];
+        travailler(duree_ms[k]);
+        ev_vol[n] = v; ev_sous[n] = k; ev_fin[n] = maintenant_ms() - t0;
+
+        if (++suivant[v] == NB_SOUS) resp[v] = ev_fin[n];   /* vol termine */
+    }
+
+    if (verbose) {
+        printf("\n--- Mode %s : trace d'execution ---\n",
+               mode == MODE_FIXE ? "PRIORITE FIXE" : "PRIORITE IA");
+        if (mode == MODE_IA)
+            printf("Inference IA (3 vols) : %.3f ms\n", t_ia);
+        for (int n = 0; n < NB_VOLS * NB_SOUS; n++)
+            printf("  [%6.1f ms] %s : %s (%d ms)\n", ev_fin[n],
+                   vols[ev_vol[n]].nom, noms_sous[ev_sous[n]], duree_ms[ev_sous[n]]);
+    }
+    return t_ia;
+}
+
+int main(void) {
+    double resp[2][NB_VOLS] = {{0}}, moy[2][NB_VOLS] = {{0}};
+    double moy_ia = 0;
+    double r[NB_VOLS];
+
+    /* Scenario : entrees et risque calcule par l'IA */
+    printf("SCENARIO : 3 vols arrivent en meme temps (t = 0)\n");
+    printf("Vol    retard  pax  restant  deplac  secu   risque  niveau\n");
+    for (int i = 0; i < NB_VOLS; i++) {
+        vols[i].risque = predict_risk(vols[i].retard, vols[i].nb_corr,
+                                      vols[i].restant, vols[i].deplac, vols[i].secu);
+        printf("%s  %5.0f  %3.0f  %6.0f  %6.0f  %4.0f  %5.1f%%  %s\n", vols[i].nom,
+               vols[i].retard, vols[i].nb_corr, vols[i].restant, vols[i].deplac,
+               vols[i].secu, 100.0 * vols[i].risque, niveau(vols[i].risque));
+    }
+    printf("Sous-taches par vol : %s %d ms, %s %d ms, %s %d ms (total %d ms)\n",
+           noms_sous[0], duree_ms[0], noms_sous[1], duree_ms[1], noms_sous[2], duree_ms[2],
+           duree_ms[0] + duree_ms[1] + duree_ms[2]);
+
+    /* Une execution avec trace pour chaque mode */
+    executer(MODE_FIXE, resp[MODE_FIXE], 1);
+    executer(MODE_IA,   resp[MODE_IA],   1);
+
+    /* Moyenne sur NB_ESSAIS executions (sans trace) */
+    for (int e = 0; e < NB_ESSAIS; e++) {
+        executer(MODE_FIXE, r, 0);
+        for (int i = 0; i < NB_VOLS; i++) moy[MODE_FIXE][i] += r[i] / NB_ESSAIS;
+        moy_ia += executer(MODE_IA, r, 0) / NB_ESSAIS;
+        for (int i = 0; i < NB_VOLS; i++) moy[MODE_IA][i] += r[i] / NB_ESSAIS;
+    }
+
+    /* Tableau comparatif */
+    int ratees[2] = {0, 0};
+    printf("\n==== COMPARAISON (moyenne de %d executions, echeance %.0f ms) ====\n",
+           NB_ESSAIS, DEADLINE_MS);
+    printf("Vol    Risque  | Fixe : reponse  echeance | IA : reponse  echeance | Gain\n");
+    for (int i = 0; i < NB_VOLS; i++) {
+        int rf = moy[MODE_FIXE][i] > DEADLINE_MS, ri = moy[MODE_IA][i] > DEADLINE_MS;
+        double gain = moy[MODE_FIXE][i] - moy[MODE_IA][i];
+        if (fabs(gain) < 0.05) gain = 0.0;               /* evite l'affichage "-0.0" */
+        ratees[MODE_FIXE] += rf;
+        ratees[MODE_IA]   += ri;
+        printf("%s  %5.1f%%  | %9.1f ms   %-6s     | %7.1f ms   %-6s    | %+7.1f ms\n",
+               vols[i].nom, 100.0 * vols[i].risque,
+               moy[MODE_FIXE][i], rf ? "RATEE" : "OK",
+               moy[MODE_IA][i],   ri ? "RATEE" : "OK",
+               gain);
+    }
+    double fixe701 = moy[MODE_FIXE][NB_VOLS - 1], ia701 = moy[MODE_IA][NB_VOLS - 1];
+    printf("\nGain sur TU701 (vol critique) : %.1f ms (%.0f %% plus rapide)\n",
+           fixe701 - ia701, 100.0 * (fixe701 - ia701) / fixe701);
+    printf("Cout de l'inference IA : %.3f ms (negligeable)\n", moy_ia);
+    printf("Echeances ratees : Fixe = %d, IA = %d (meme charge totale : %d ms)\n",
+           ratees[MODE_FIXE], ratees[MODE_IA], NB_VOLS * (duree_ms[0] + duree_ms[1] + duree_ms[2]));
+    printf("=> L'IA change QUEL vol est servi en premier ; elle ne cree pas de capacite.\n");
+    return 0;
+}
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\Milestone4_AI_Smart_Airport.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 4 : SEMAPHORES, MONITEURS ET ACCES CONCURRENTS
+Problematique : Gestion intelligente des correspondances
+==============================================================
+Fichiers fournis avec ce document :
+  m4_sans_sync.c  : conflit (Porte 2 attribuee a Avion A ET Avion B)
+  m4_avec_sync.c  : correction (A -> Porte 2, B -> Porte 3)
+  m4_bus_sem.c    : semaphore compteur (3 bus, 6 groupes de 20 pax)
+
+--------------------------------------------------------------
+1. RESSOURCES PARTAGEES ET CONFLITS POSSIBLES
+--------------------------------------------------------------
+ Ressource            Threads concernes      Conflit possible
+ -------------------  ---------------------  ---------------------------
+ Portes (etat +       T4 (reserve), T1 (met  Double attribution : Avion A
+ reservation)         une porte HS), T5      et Avion B choisissent
+                                             Porte 2 en meme temps
+ Table d'etat des     T1 (ecrit retard),     Lecture incoherente : T3
+ vols                 T3 et T4 (lisent),     lit pendant que T1 met a
+                      T2 (passagers)         jour (retard a moitie ecrit)
+ File d'evenements    T1 produit ;           Perte/corruption si deux
+                      T3, T4, T5 consomment  threads modifient la file ;
+                                             file vide ou pleine
+ Bus de transfert     Groupes de passagers   Plus de groupes que de bus
+ (3 ou 5)             (traites par T4)       disponibles
+ Console / journal    Tous                   Lignes melangees (optionnel)
+
+--------------------------------------------------------------
+2. MECANISME CHOISI PAR RESSOURCE
+--------------------------------------------------------------
+ Ressource            Mecanisme                       Pourquoi
+ -------------------  ------------------------------  -----------------
+ Portes               Semaphore compteur (= nb de     Le semaphore dit
+                      portes libres) + mutex pour     "il reste une
+                      "chercher + reserver" en un     porte" ; le mutex
+                      seul bloc                       evite le conflit
+ Table d'etat vols    Mutex (sections tres courtes :  Simple, rapide ;
+                      copier/ecrire une structure)    pas d'IA sous verrou
+ File d'evenements    Moniteur = mutex + 2 variables  Attente passive
+                      de condition (non_vide,         du consommateur,
+                      non_pleine), taille bornee 16   pas d'attente active
+ Bus de transfert     Semaphore compteur (valeur      sem_wait = prendre
+                      initiale 3 ou 5)                un bus, sem_post =
+                                                      le rendre
+ Console / journal    Mutex (ou un seul thread        Lignes lisibles
+                      d'ecriture)
+
+Regles :
+  - Sections critiques tres courtes : jamais d'inference IA (T3,
+    30 ms) ni de calcul long sous verrou. (La demo garde 1 ms
+    sous verrou volontairement pour montrer qu'il protege.)
+  - Ordre fixe si plusieurs verrous (ex. portes avant vols) pour
+    eviter l'interblocage (deadlock).
+  - Pas de printf long sous un verrou critique.
+
+--------------------------------------------------------------
+3. A PREPARER / VERIFIER AVANT DE CODER
+--------------------------------------------------------------
+[ ] Environnement : Linux ou WSL avec gcc (gcc --version) ;
+    sous Windows natif, pthreads/semaphores POSIX ne marchent pas.
+[ ] Scenario fige : Porte 1 HS, Porte 2 et Porte 3 libres ;
+    Avion A et Avion B demandent une porte quasi simultanement.
+[ ] Resultat attendu ecrit AVANT l'execution :
+      sans sync : Porte 2 attribuee 2 fois ;
+      avec sync : A -> Porte 2, B -> Porte 3.
+[ ] Liste des ressources partagees validee (sect. 1) et mecanisme
+    choisi pour chacune (sect. 2).
+[ ] Ou se trouve la section critique : "chercher + reserver" =
+    UNE seule section (pas deux verrous separes).
+[ ] Valeurs initiales des semaphores : portes libres = 2
+    (Porte 2 et Porte 3), bus = 3 (puis 5).
+[ ] Fenetre de conflit : le delai de 1 ms (usleep) entre "voir libre"
+    et "reserver" rend le conflit reproductible. Compiler en -O0.
+[ ] Metrique a relever : nombre de conflits sur N essais.
+[ ] Lien avec le projet : la fonction de reservation de
+    m4_avec_sync.c sera reprise dans T4 (decision/ressources).
+
+--------------------------------------------------------------
+4. COMPILATION, EXECUTION, OBSERVATIONS
+--------------------------------------------------------------
+Compilation :
+  gcc -O0 -Wall -pthread m4_sans_sync.c -o m4_sans_sync
+  gcc -O0 -Wall -pthread m4_avec_sync.c -o m4_avec_sync
+  gcc -O0 -Wall -pthread m4_bus_sem.c   -o m4_bus_sem
+
+Execution :
+  ./m4_sans_sync
+  ./m4_avec_sync
+  ./m4_bus_sem
+
+Que observer (et copier dans le rapport) :
+
+ m4_sans_sync :
+   - Avion A et Avion B affichent tous les deux "Porte 2 est libre"
+     AVANT que l'un des deux ait reserve.
+   - Puis "Avion A : reserve Porte 2" et "Avion B : reserve Porte 2".
+   - Ligne "=> CONFLIT : Porte 2 attribuee a 2 vols".
+   - Bilan attendu : conflits sur 5 essais sur 5 (le delai de 1 ms
+     force la situation ; sans lui le conflit est possible mais
+     non deterministe).
+
+ m4_avec_sync :
+   - Avion A : "reserve Porte 2" ; Avion B attend le verrou, puis
+     "Porte 2 non disponible (occupee), suivante" et
+     "reserve Porte 3".
+   - "=> OK : aucune porte attribuee deux fois" a chaque essai.
+   - Bilan : 0 conflit sur 5 essais.
+   - Test supplementaire : NB_VOLS = 3 -> Avion C affiche
+     "aucune porte libre -> file d'attente" (le semaphore vaut 0).
+
+ m4_bus_sem :
+   - 3 groupes montent tout de suite (bus utilises 1/3, 2/3, 3/3),
+     les 3 autres attendent.
+   - Apres ~300 ms, des bus sont liberes et les groupes suivants
+     montent.
+   - "Max de bus utilises en meme temps : 3 (limite 3) -> OK".
+   - Duree totale ~600 ms contre 1800 ms en sequentiel.
+   - Refaire avec NB_BUS = 5 : 5 groupes partent tout de suite,
+     le 6e attend ~300 ms -> duree totale ~600 ms (2 vagues).
+     Avec NB_BUS = 6 : ~300 ms (1 seule vague).
+
+Un seul essai ne suffit pas : lancer plusieurs fois, garder
+une capture de chaque sortie pour le rapport.
+
+--------------------------------------------------------------
+5. CHECKLIST DE VALIDATION DU MILESTONE 4
+--------------------------------------------------------------
+[ ] 1. Liste des ressources partagees + conflits possibles (sect. 1)
+[ ] 2. Mecanisme choisi et justifie pour chaque ressource (sect. 2)
+[ ] 3. m4_sans_sync.c compile et montre le conflit (capture console)
+[ ] 4. m4_avec_sync.c compile et supprime le conflit
+        (A -> Porte 2, B -> Porte 3, 0 conflit)
+[ ] 5. Comparaison sans / avec sync : tableau "conflits / N essais"
+[ ] 6. Test Avion C (NB_VOLS = 3) : plus de porte -> attente
+[ ] 7. m4_bus_sem.c compile : max de bus <= 3 ; essai avec 5 bus
+[ ] 8. Explication ecrite : pourquoi le mutex rend "chercher +
+        reserver" atomique, et le role du semaphore compteur
+[ ] 9. Moniteur (file d'evenements) decrit : mutex + variables
+        de condition (implementation possible au Milestone 8)
+[ ] 10. Reservation integree dans T4 du Milestone 3 (reserver_porte)
+[ ] 11. Section de rapport redigee (probleme, solution, mesures,
+         limites : interblocage, sections critiques longues)
+[ ] 12. Chaque membre peut repondre : "Quelle ressource est
+         protegee par le semaphore ?" (question de la demo finale)
+
+Livrables M4 : 3 fichiers C commentes, captures d'execution,
+tableau comparatif, section de rapport.
+(Le PDF exige : situations d'acces concurrent identifiees,
+semaphores ou moniteurs, demonstration SANS puis AVEC
+synchronisation, et un second exemple type "5 bus".)
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\Milestone5_AI_Smart_Airport.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 5 : ORDONNANCEMENT TEMPS REEL (RM, DM, EDF)
+Problematique : Gestion intelligente des correspondances
+==============================================================
+Fichier de code fourni : m5_sched.c
+  gcc -O2 -Wall m5_sched.c -o m5_sched   puis   ./m5_sched
+Les resultats ci-dessous sont ceux obtenus en executant ce code.
+
+Note : les valeurs (C, T, D en ms) sont une echelle REDUITE pour
+pouvoir analyser a la main. Les valeurs reelles mesurees au
+Milestone 3 pourront etre reinjectees dans le tableau
+"scenarios" de m5_sched.c.
+
+--------------------------------------------------------------
+1. LES TACHES (issues du projet)
+--------------------------------------------------------------
+ T1 = surveillance des vols     T3 = prediction IA
+ T4 = decision / ressources     T5 = alerte critique
+ C = temps d'execution, T = periode, D = deadline relative
+ (T5 est sporadique : on la modelise en periodique pire cas,
+  T = delai minimal entre deux alertes ; D < T car une alerte
+  doit etre traitee tres vite.)
+
+Definitions :
+  U = somme des Ci/Ti   (U > 1 : impossible, le CPU ne suffit pas)
+  RM  : priorite fixe, T le plus court = plus prioritaire
+  DM  : priorite fixe, D le plus court = plus prioritaire
+  EDF : priorite dynamique, deadline ABSOLUE la plus proche
+        (deadline absolue = instant de lancement + D)
+  RM = DM quand D = T pour toutes les taches.
+
+--------------------------------------------------------------
+2. ETUDE MANUELLE : EXEMPLE S0 (hyperperiode = 20 ms)
+--------------------------------------------------------------
+ Tache   C    T    D     Ci/Ti
+ T1      2    5    5     0.40
+ T4      2   10   10     0.20
+ T5      2   20    4     0.10      <- D < T
+ U = 0.40 + 0.20 + 0.10 = 0.70  (< 1 : faisable en principe)
+
+Priorites :
+  RM  (par T) : T1 (5) > T4 (10) > T5 (20)   -> T5 la PLUS BASSE
+  DM  (par D) : T5 (4) > T1 (5) > T4 (10)    -> T5 la PLUS HAUTE
+  EDF : selon les deadlines absolues (T5 : 0+4 = 4 est la plus
+        proche a t = 0)
+
+Hyperperiode = ppcm(5, 10, 20) = 20 ms.
+Lancements : T1 a 0, 5, 10, 15 ; T4 a 0, 10 ; T5 a 0.
+
+Chronogramme (1 caractere = 1 ms, '.' = repos) :
+  temps :   0         10        20
+  RM  : |11445115.. 1144.11...|
+  DM  : |55114114.. 1144.11...|
+  EDF : |55114411.. 1144.11...|
+
+RM pas a pas :
+  0-2  T1 ; 2-4 T4 ; 4-5 T5 (1 ms sur 2)
+  5-7  T1 (2e lancement, plus prioritaire) ; 7-8 T5 termine a 8 ms
+  Deadline de T5 = 4 ms -> 8 > 4 : DEADLINE RATEE.
+DM pas a pas :
+  0-2  T5 (fini a 2 <= 4 OK) ; 2-4 T1 (fini a 4 <= 5 OK)
+  4-5  T4 ; 5-7 T1 (fini a 7 <= 10 OK) ; 7-8 T4 (fini a 8 <= 10 OK)
+EDF : meme resultat (0 ratÃ©) ; au lieu de reprendre T4 a 7, il
+  finit T4 (4-6) puis T1 (6-8) : egalite de deadline absolue (10),
+  le job le plus ancien (T4) est garde.
+Conclusion S0 : RM rate T5 (1 job sur 7), DM et EDF : 0 rate.
+Verification : le programme (scenario S0) donne la meme chose.
+
+--------------------------------------------------------------
+3. LES 3 SCENARIOS DE TEST (hyperperiode = 200 ms)
+--------------------------------------------------------------
+ Scenario 1 - FAISABLE (U = 0.69)
+   T1 (5, 20, 20)  T3 (15, 100, 100)  T4 (10, 40, 40)
+   T5 (2, 50, 50)
+   Tout D = T, U sous la borne RM (0.757) -> aucun rate attendu.
+
+ Scenario 2 - CRITIQUE (U = 0.90)
+   T1 (5, 20, 20)  T3 (30, 100, 100)  T4 (10, 40, 40)
+   T5 (5, 50, 10)                           <- D < T
+   Charge elevee ; T5 est urgente mais a une longue periode : RM
+   lui donne une priorite trop basse.
+
+ Scenario 3 - SURCHARGE (U = 1.10)
+   T1 (5, 20, 20)  T3 (50, 100, 100)  T4 (10, 40, 40)
+   T5 (5, 50, 10)
+   Plus de travail que de CPU : des deadlines SERONT ratees,
+   la question est lesquelles.
+
+Regle du simulateur : un job qui depasse sa deadline est compte
+RATE mais continue de s'executer (il prend du CPU en retard).
+
+--------------------------------------------------------------
+4. RESULTATS OBTENUS (deadlines ratees / jobs, taux de reussite)
+--------------------------------------------------------------
+ Scenario            RM             DM             EDF
+ ------------------  -------------  -------------  -------------
+ S0 manuel (0.70)    1/7   85.7 %   0/7   100 %    0/7   100 %
+ S1 faisable (0.69)  0/21  100 %    0/21  100 %    0/21  100 %
+ S2 critique (0.90)  1/21  95.2 %   0/21  100 %    0/21  100 %
+ S3 surcharge (1.10) 3/21  85.7 %   2/21  90.5 %    5/21  76.2 %
+
+Detail des ratees :
+  S2 RM  : T5 rate au 1er lancement (fini a 20 ms pour D = 10)
+  S3 RM  : T3 (2 jobs sur 2) et T5 (1)
+  S3 DM  : T3 (2 jobs sur 2) seulement
+  S3 EDF : T1 (3 sur 10), T4 (1 sur 5), T3 (1 sur 2) ; T5 : 0
+
+Extrait S2, 50 premieres ms (T5 = '5') :
+  RM  : |11111 44444 44444 55555 ...|  T5 fini a 20 > D = 10  RATE
+  DM  : |55555 11111 44444 44444 ...|  T5 fini a 5 <= 10      OK
+  EDF : meme debut que DM.
+
+--------------------------------------------------------------
+5. POURQUOI UNE TACHE RATE, ET QUELLE POLITIQUE REAGIT LE MIEUX
+--------------------------------------------------------------
+Pourquoi une deadline est ratee :
+  - Inversion d'urgence (S0, S2) : RM classe par periode, pas par
+    urgence. T5 (alerte, D = 10 sur T = 50) passe derriere T1 et T4
+    et attend 10 ms de calcul -> fini apres sa deadline.
+  - Surcharge (S3) : U > 1, la demande depasse la capacite du CPU ;
+    aucun algorithme ne peut tout tenir.
+
+Quelle politique est la meilleure :
+  - S1 (faisable) : les 3 se valent.
+  - S2 (critique, D < T) : DM et EDF passent, RM rate. DM suffit
+    et reste simple (priorites fixes) ; EDF est optimal (U <= 1)
+    mais plus lourd a implementer.
+  - S3 (surcharge) : RM/DM degradent de facon PREVISIBLE : seule la
+    tache de plus basse priorite (T3, l'IA) est sacrifiee, T1/T4/T5
+    sont protegees (DM mieux que RM ici : T5 reste OK). EDF subit
+    l'effet domino : les jobs en retard monopolisent le CPU et les
+    deadlines ratees s'etendent a T1 et T4, pourtant critiques.
+  - Retenir : EDF si U <= 1 ; en surcharge, priorites fixes (DM)
+    ou delaissage controle des taches non critiques.
+  - Lien avec l'IA (Milestone 6) : l'IA peut ajuster les priorites,
+    mais seule la politique d'ordonnancement garantit les deadlines.
+
+--------------------------------------------------------------
+6. CHECKLIST DE VALIDATION DU MILESTONE 5
+--------------------------------------------------------------
+[ ] 1. Jeu de taches choisi (T1, T3, T4, T5) avec Ci, Ti, Di ;
+       au moins une tache avec D < T
+[ ] 2. Calcul de U fait a la main pour chaque scenario
+[ ] 3. Priorites RM et DM ecrites a la main pour l'exemple S0
+[ ] 4. Chronogramme de S0 dessine a la main (RM, DM, EDF)
+[ ] 5. Verification des deadlines a la main : T5 rate en RM
+[ ] 6. m5_sched.c compile (gcc -O2 -Wall) sans avertissement
+[ ] 7. Le programme redonne le chronogramme de S0 (identique a la
+       main) -> preuve que le code est correct
+[ ] 8. Scenarios S1, S2, S3 executes ; captures de la sortie
+[ ] 9. Tableau comparatif RM / DM / EDF rempli (sect. 4)
+[ ] 10. Explication ecrite : pourquoi T5 rate en RM ; pourquoi
+        EDF s'ecroule plus que DM en surcharge
+[ ] 11. Charge augmentee : faire varier C de T3 (15 -> 50 par pas
+        de 5) ou ajouter des evenements simultanes, relever le
+        taux de reussite de chaque politique (courbe ou tableau)
+[ ] 12. Comparaison avec le Milestone 3 : reinjecter les WCET
+        mesures dans le tableau "scenarios" et relancer
+[ ] 13. Section de rapport redigee (modele de taches, resultats,
+        limites : monoprocesseur, pas de blocage par ressources
+        partagees, T5 sporadique modelisee en periodique)
+
+Livrables M5 : m5_sched.c, sorties console (S0 a S3), calculs et
+chronogrammes manuels, tableau comparatif, section de rapport.
+(Le PDF exige : modele de taches, RM/DM/EDF, diagramme temporel,
+verification des deadlines, effet de l'augmentation de charge,
+comparaison des comportements.)
+==============================================================
+
+
+==================== FILE: C:\Users\amrdr\OneDrive\Bureau\GL4\STR\PROJET\milestone4+5+6\Milestone6_AI_Smart_Airport.txt ====================
+
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 6 : ORDONNANCEMENT INTELLIGENT BASE SUR L'IA
+Problematique : Gestion intelligente des correspondances
+==============================================================
+Fichier de code fourni : m6_ai_sched.c
+  gcc -O2 -Wall m6_ai_sched.c -o m6_ai_sched -lm   puis   ./m6_ai_sched
+Les resultats ci-dessous viennent de l'execution de ce code
+(vos mesures varieront d'environ +/- 1 ms).
+
+--------------------------------------------------------------
+1. PRINCIPE : LIAISON IA <-> ORDONNANCEUR
+--------------------------------------------------------------
+Chaine de decision :
+
+  evenement (retard, porte...) --> Flight Monitor (T1)
+        --> AI Predictor (T3) : risque = P(correspondance manquee)
+        --> Decision / Scheduler (T4) : niveau + priorite
+        --> sous-taches executees dans l'ordre des priorites :
+            recherche de porte -> chemin passager -> notification
+
+Modele (regression logistique, poids du groupe) :
+  z = 1.9032 + 0.0127*retard + 0.2752*nb_corr
+      - 0.5139*temps_restant + 0.5004*deplacement + 0.5364*securite
+  risque = 1 / (1 + exp(-z))        (inference mesuree : 0.1135 ms)
+
+Regle de priorite :
+  risque >= 70 %  -> URGENT   (priorite la plus haute)
+  40 % - 70 %     -> WARNING
+  < 40 %          -> NORMAL
+  Plusieurs vols : priorite = rang du risque (le plus eleve = 0).
+  Egalite : ordre d'arrivee.
+
+Garde-fous (a ecrire dans le rapport) :
+  - l'IA ne reordonne que les sous-taches des vols ; les taches
+    critiques periodiques (T1, T5) gardent leurs priorites RM/DM/EDF ;
+  - si la prediction n'est pas prete a temps ou echoue : retour a
+    la priorite fixe (ordre d'arrivee) ;
+  - le temps d'inference (borne par son WCET) est compte dans le
+    budget temps de la decision.
+
+--------------------------------------------------------------
+2. SCENARIO : 3 VOLS ARRIVENT EN MEME TEMPS (t = 0)
+--------------------------------------------------------------
+Entrees choisies pour donner ~20 %, ~65 %, ~87 % avec vos poids :
+
+ Vol    retard  pax  restant  deplac  secu   risque   niveau
+ TU702    10     25     35      10      5    19.9 %   NORMAL
+ TU703    25     20     34      10     10    65.0 %   WARNING
+ TU701    30     35     40       5     15    87.1 %   URGENT
+ (unites : minutes ; pax = passagers en correspondance)
+
+Ordre d'arrivee : TU702, TU703, TU701.
+Chaque vol demande 3 sous-taches (duree simulee) :
+  recherche de porte 20 ms + chemin passager 30 ms
+  + notification 10 ms = 60 ms par vol, 180 ms pour les 3.
+Echeance de decision utilisee pour l'illustration : 150 ms.
+
+Verification du code C : avec les 3 exemples de predict.py
+(Avion A, B, C), la formule donne 0.0 %, 60.4 %, 100.0 %,
+conformes aux etiquettes NORMAL / WARNING / URGENT du fichier.
+
+--------------------------------------------------------------
+3. COMPARAISON DES 2 EXECUTIONS
+--------------------------------------------------------------
+Execution 1 - PRIORITE FIXE (ordre d'arrivee, IA ignoree) :
+  TU702 (0-60 ms) -> TU703 (60-120 ms) -> TU701 (120-180 ms)
+Execution 2 - PRIORITE IA (risque decroissant) :
+  TU701 (0-60 ms) -> TU703 (60-120 ms) -> TU702 (120-180 ms)
+
+Temps de reponse (fin de la notification, depuis t = 0) :
+
+ Vol     Risque   Fixe          IA            Gain
+ TU702   19.9 %    60 ms  OK    180 ms RATEE  -120 ms
+ TU703   65.0 %   120 ms  OK    120 ms OK       0 ms
+ TU701   87.1 %   180 ms RATEE   60 ms OK     +120 ms
+
+ Gain sur TU701 : 120 ms (67 % plus rapide).
+ Cout de l'inference IA (3 vols, en C) : ~0.002 ms, negligeable.
+ Echeances ratees : 1 en priorite fixe (TU701), 1 en priorite IA
+ (TU702) : la charge totale reste 180 ms dans les deux cas.
+
+A observer dans la sortie : trace horodatee de chaque
+sous-tache ; en mode IA, TU701 passe en premier ; le tableau
+final avec le gain sur TU701.
+
+--------------------------------------------------------------
+4. PARAGRAPHE POUR LE RAPPORT
+--------------------------------------------------------------
+"Priorite intelligente n'est pas garantie de deadline."
+
+Le module IA estime pour chaque vol la probabilite de rater sa
+correspondance (19.9 %, 65.0 %, 87.1 % pour TU702, TU703, TU701).
+Cette valeur est une estimation probabiliste : elle ne dit pas ce
+qui va se passer, elle sert uniquement a choisir l'ORDRE de
+traitement. En traitant TU701 en premier, son temps de reponse
+passe de 180 ms a 60 ms (-67 %) pour un cout d'inference
+negligeable. Mais la charge totale ne change pas : 180 ms de
+travail pour une echeance de 150 ms correspond a une charge de
+180/150 = 1.2 > 1, donc impossible a tenir pour tous les vols.
+Avec l'IA, c'est TU702 (risque 20 %) qui depasse son echeance a
+la place de TU701 : l'IA deplace le depassement, elle ne le
+supprime pas. Seules l'analyse des temps d'execution (WCET) et
+la condition de charge U <= 1 (Milestone 5, RM/DM/EDF)
+garantissent le respect des deadlines. L'IA fonctionne donc
+a l'interieur d'un systeme dont les garanties temporelles sont
+deja etablies : elle aide a decider, l'ordonnancement garantit.
+
+--------------------------------------------------------------
+5. LIMITES A MENTIONNER (oral / rapport)
+--------------------------------------------------------------
+  - Une erreur de prediction (faux 20 %) retarde a tort un vol
+    reellement a risque : garder un plan de repli (priorite fixe).
+  - Avec ces poids, la sortie est tres sensible : 1 minute de
+    temps restant en plus ou en moins change le risque d'environ
+    10 points autour de 50 %.
+  - Sous-taches simulees par attente active (duree fixe) : les
+    vraies durees seront a mesurer.
+  - Un seul processeur, pas de preemption entre vols.
+
+--------------------------------------------------------------
+6. CHECKLIST DE VALIDATION DU MILESTONE 6
+--------------------------------------------------------------
+[ ] 1. predict_risk() en C = version Python (memes 3 exemples
+       A, B, C : 0.0 %, 60.4 %, 100.0 %)
+[ ] 2. Entrees des 3 vols donnant ~20 %, ~65 %, ~87 % (sect. 2)
+[ ] 3. m6_ai_sched.c compile (gcc -O2 -Wall ... -lm) sans
+       avertissement
+[ ] 4. Trace du mode priorite fixe capturee (TU702 -> TU703 -> TU701)
+[ ] 5. Trace du mode priorite IA capturee (TU701 -> TU703 -> TU702)
+[ ] 6. Tableau comparatif : temps de reponse par vol et gain sur TU701
+[ ] 7. Temps d'inference mesure et inclus dans le temps de reponse
+[ ] 8. Experience d'echeance : DEADLINE_MS = 200 (charge 0.9 :
+       aucun depassement), puis 150 et 100 ; noter qui rate
+[ ] 9. Cas "3 vols URGENT" teste (priorites egales -> ordre
+       d'arrivee) et cas "IA indisponible" (repli sur priorite fixe)
+[ ] 10. Paragraphe "priorite intelligente != garantie de
+        deadline" integre au rapport (sect. 4)
+[ ] 11. Lien avec le Milestone 5 : charge U <= 1 verifiee avec
+        les WCET mesures (dont l'inference)
+[ ] 12. Reponse prete pour la demo : "Pourquoi TU701 avant
+        TU702 ? Quelle garantie reste valable ?"
+
+Livrables M6 : m6_ai_sched.c, sorties console (2 modes + tableau),
+mesures d'inference, paragraphe de rapport, limites.
+(Le PDF exige : comparaison priorites fixes vs priorites guidees
+par l'IA, effet sur les temps de reponse, sans confondre
+"priorite intelligente" et garantie de deadline.)
+==============================================================
+

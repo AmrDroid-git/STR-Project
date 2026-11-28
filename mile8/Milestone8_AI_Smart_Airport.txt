@@ -1,0 +1,103 @@
+==============================================================
+MILESTONE 8 - INTEGRATION COMPLETE ET SCENARIOS DE CHARGE
+(MSYS2 / UCRT64 pour compiler, PowerShell pour lancer)
+==============================================================
+
+1. FICHIERS DU DOSSIER mile8/
+--------------------------------------------------------------
+  m8_protocol.h        messages, horloge, sockets, chronologie, echeances
+  node_a_vols.c        noeud A : vols, portes, threads d'evenements, pool W1..W3
+  node_b_ia.py         noeud B : IA (modele joblib, contexte par vol)
+  node_c_sched.c       noeud C : ordonnanceur (politiques ia / edf / fifo)
+  node_d_passagers.c   noeud D : passagers, agents + semaphore des bus
+  build.sh             compile les 3 noeuds C
+  modele_correspondance.joblib   (copie du Milestone 7)
+
+2. COMPILATION (une fois, terminal MSYS2 UCRT64)
+--------------------------------------------------------------
+  cd /c/chemin/vers/mile8
+  bash build.sh
+  => node_a_vols.exe  node_c_sched.exe  node_d_passagers.exe
+
+3. LANCEMENT : 4 TERMINAUX POWERSHELL, DANS mile8\, DANS CET ORDRE
+--------------------------------------------------------------
+  Terminal 1 :  ./node_c_sched.exe            (ou : ./node_c_sched.exe edf | fifo)
+  Terminal 2 :  python node_b_ia.py
+  Terminal 3 :  ./node_d_passagers.exe
+  Terminal 4 :  ./node_a_vols.exe tout        EN DERNIER
+
+  Autres modes pour le terminal 4 :
+    ./node_a_vols.exe scenario                TU701 : retard 20 min, file 120
+    ./node_a_vols.exe scenario 25 150         demo du professeur : retard 25, file 150
+    ./node_a_vols.exe normal [N]              N vols espaces (defaut 20)
+    ./node_a_vols.exe surcharge [N]           N vols en rafale (defaut 150)
+    ./node_a_vols.exe surcharge 300           "le nombre d'evenements double"
+
+  Entre deux tests : relancer les 4 terminaux (C, B, D puis A).
+  Si Windows demande l'autorisation du pare-feu (127.0.0.1) : autoriser.
+
+4. THREADS ET RESSOURCES PROTEGEES
+--------------------------------------------------------------
+  Noeud A : main (lit C) | T_vol 10h05, T_porte 10h06, T_file 10h07,
+            T_ia 10h08 (se reveillent a heure logique, 1 min = 20 ms)
+            | W1..W3 (allouent les portes) | injecteurs (charge)
+  Noeud D : main | 3 agents
+  Noeud B : 1 processus Python (modele en RAM)  | Noeud C : 1 boucle select
+
+  RESSOURCE 1 : table des portes (noeud A)
+     sem_libres (semaphore compteur = nombre de portes libres)
+     m_portes   (mutex : chercher + reserver, ou mettre HS)
+     Regle : jeton semaphore d'abord (sem_trywait, jamais bloquant), mutex
+     ensuite -> pas d'interblocage ; invariant : semaphore = portes libres.
+  RESSOURCE 2 : bus des passagers (noeud D)
+     sem_bus (semaphore compteur = 2 bus) + m_bus (etat de chaque bus)
+     Un 3e groupe simultane BLOQUE sur sem_wait (contention mesuree).
+  RESSOURCE 3 : sockets (g_io) : un mutex evite que 2 threads melangent
+     leurs messages sur le meme socket.
+
+5. TACHES ET ECHEANCES (apres l'evenement)
+--------------------------------------------------------------
+  URGENT (risque >= 70 %) : 50 ms | WARNING (>= 40 %) : 100 ms | NORMAL : 200 ms
+  Evenements (T_vol, T_porte, T_file, T_ia) : sporadiques
+  Inference IA (B) : sporadique, ~0,2 a 0,5 ms | Decision C : 0,2 ms
+  Allocation de porte (W) : 1 ms + 0,2 ms en section critique
+  Prise en charge (D) : 2 ms par groupe
+  Fenetre de C : 4 vols traites en meme temps (MAX_EN_COURS).
+
+6. CE QU'IL FAUT VOIR (mode scenario)
+--------------------------------------------------------------
+  - PREUVE DE CONCURRENCE : sans synchro 200/200 conflits, avec sem+mutex 0/200
+  - CHRONOLOGIE : heure logique 10h05..10h08 + temps reel, noeud/thread,
+    sem_trywait / mutex / sem_wait, choix de G15 (G12 HS evitee)
+  - Evenement initial -> decision finale, et REACTION apres 10h08
+    (les 60 ms de 10h05 a 10h08 sont du temps de scenario simule)
+  Modes normal / surcharge : tableau comparatif (debit, bout-en-bout moy/p95/max,
+  par priorite, echeances tenues, contentions, messages perdus, portes en double).
+
+  Controle des messages (./node_a_vols.exe tout) : somme des 4 "messages
+  envoyes" = somme des 4 "recus" = 1542 (scenario 12 + 9 par vol de charge).
+
+7. REPONSES AUX QUESTIONS DU MILESTONE FINAL
+--------------------------------------------------------------
+  Tache critique / deadline ?
+     Allocation de porte + prise en charge de TU701 (URGENT, risque ~87 %),
+     deadline 50 ms apres le dernier evenement (10h08).
+  Pourquoi avant une autre ?
+     C choisit le risque IA le plus eleve d'abord (politique ia). Comparer
+     avec  node_c_sched.exe fifo  (arrivee) et  edf  (echeance la plus proche).
+  Ressource protegee ?
+     Table des portes : sem_libres + m_portes (et bus : sem_bus + m_bus).
+  Temps de reponse ?
+     Valeur affichee dans "TEMPS MESURES" (reaction apres 10h08, typiquement
+     quelques ms) ; en charge : voir le tableau.
+  Si le nombre d'evenements double ?
+     La duree totale et le temps moyen doublent a peu pres (file dans C) ;
+     les URGENT passent toujours devant, mais plus d'echeances sont manquees.
+  Limites ?
+     - tout tourne sur une machine (127.0.0.1), horloge commune
+     - traitements simules par attente active (1 ms, 2 ms, 0,2 ms)
+     - Windows n'est pas un OS temps reel : pas de garantie stricte
+     - noeud B Python : traitement en serie, 1er chargement du modele ~1 s
+     - priorite IA != garantie : en surcharge des echeances sont manquees
+     - portes non liberees apres usage (table assez grande pour la serie)
+     - le debit depend du nombre de coeurs (threads en attente active)

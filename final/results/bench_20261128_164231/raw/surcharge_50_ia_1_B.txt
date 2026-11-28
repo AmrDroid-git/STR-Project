@@ -1,0 +1,11 @@
+[B] Modele : joblib modele_correspondance.joblib (charge en 1063.6 ms, 1er appel 0.20 ms)
+[B] Connexion a C (port 5003) ...
+[B] En ecoute sur le port 5002 : attente de A ...
+[B] A connecte. Pret (modele en memoire).
+
+===== ETAT FINAL NOEUD B =====
+  predictions effectuees   : 50
+  inference moy / max      : 0.077 / 0.463 ms
+  decisions finales recues : 50
+  incoherences             : 0
+  messages envoyes / recus : 50 / 100

@@ -1,0 +1,199 @@
+
+==================================================
+S0 - EXEMPLE MANUEL (U = 0.70, T5 avec D < T)
+Tache    C    T    D   C/T
+  T1    2    5    5  0.40
+  T4    2   10   10  0.20
+  T5    2   20    4  0.10
+U = somme Ci/Ti = 0.70 | borne RM (n=3) = 0.780 | somme Ci/Di = 1.10 | hyperperiode = 20 ms
+
+--- RM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |11445115.. 1144.11...|
+  RATE : T5 lance a 0 ms, echeance 4 ms, fini a 8 ms
+Tache  jobs  rates  taux de reussite
+  T1     4     0    100.0 %
+  T4     2     0    100.0 %
+  T5     1     1      0.0 %
+Global : 1 deadline(s) ratee(s) sur 7 jobs -> reussite 85.7 %
+
+--- DM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |55114114.. 1144.11...|
+Tache  jobs  rates  taux de reussite
+  T1     4     0    100.0 %
+  T4     2     0    100.0 %
+  T5     1     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 7 jobs -> reussite 100.0 %
+
+--- EDF ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |55114411.. 1144.11...|
+Tache  jobs  rates  taux de reussite
+  T1     4     0    100.0 %
+  T4     2     0    100.0 %
+  T5     1     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 7 jobs -> reussite 100.0 %
+
+==================================================
+S1 - FAISABLE (U = 0.69)
+Tache    C    T    D   C/T
+  T1    5   20   20  0.25
+  T3   15  100  100  0.15
+  T4   10   40   40  0.25
+  T5    2   50   50  0.04
+U = somme Ci/Ti = 0.69 | borne RM (n=4) = 0.757 | somme Ci/Di = 0.69 | hyperperiode = 200 ms
+
+--- RM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |1111144444 4444455333 1111133333 3333333... 1111144444|
+   50 |4444455... 11111..... .......... 1111144444 44444.....|
+  100 |1111155333 3333333333 1111144444 4444433... 11111.....|
+  150 |55........ 1111144444 44444..... 11111..... ..........|
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     0    100.0 %
+  T4     5     0    100.0 %
+  T5     4     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 21 jobs -> reussite 100.0 %
+
+--- DM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |1111144444 4444455333 1111133333 3333333... 1111144444|
+   50 |4444455... 11111..... .......... 1111144444 44444.....|
+  100 |1111155333 3333333333 1111144444 4444433... 11111.....|
+  150 |55........ 1111144444 44444..... 11111..... ..........|
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     0    100.0 %
+  T4     5     0    100.0 %
+  T5     4     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 21 jobs -> reussite 100.0 %
+
+--- EDF ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |1111144444 4444455333 1111133333 3333333... 1111144444|
+   50 |4444455... 11111..... .......... 1111144444 44444.....|
+  100 |1111155333 3333333333 1111144444 4444433... 11111.....|
+  150 |55........ 1111144444 44444..... 11111..... ..........|
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     0    100.0 %
+  T4     5     0    100.0 %
+  T5     4     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 21 jobs -> reussite 100.0 %
+
+==================================================
+S2 - CRITIQUE (U = 0.90, T5 avec D < T)
+Tache    C    T    D   C/T
+  T1    5   20   20  0.25
+  T3   30  100  100  0.30
+  T4   10   40   40  0.25
+  T5    5   50   10  0.10
+U = somme Ci/Ti = 0.90 | borne RM (n=4) = 0.757 | somme Ci/Di = 1.30 | hyperperiode = 200 ms
+
+--- RM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |1111144444 4444455555 1111133333 3333333333 1111144444|
+   50 |4444455555 1111133333 3333333333 1111144444 44444.....|
+  100 |1111155555 3333333333 1111144444 4444433333 1111133333|
+  150 |5555533333 1111144444 4444433333 11111..... ..........|
+  RATE : T5 lance a 0 ms, echeance 10 ms, fini a 20 ms
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     0    100.0 %
+  T4     5     0    100.0 %
+  T5     4     1     75.0 %
+Global : 1 deadline(s) ratee(s) sur 21 jobs -> reussite 95.2 %
+
+--- DM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |5555511111 4444444444 1111133333 3333333333 1111144444|
+   50 |5555544444 1111133333 3333333333 1111144444 44444.....|
+  100 |5555511111 3333333333 1111144444 4444433333 1111133333|
+  150 |5555533333 1111144444 4444433333 11111..... ..........|
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     0    100.0 %
+  T4     5     0    100.0 %
+  T5     4     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 21 jobs -> reussite 100.0 %
+
+--- EDF ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |5555511111 4444444444 1111133333 3333333333 1111144444|
+   50 |5555544444 1111133333 3333333333 1111144444 44444.....|
+  100 |5555511111 3333333333 1111144444 4444433333 1111133333|
+  150 |5555533333 1111133333 4444444444 11111..... ..........|
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     0    100.0 %
+  T4     5     0    100.0 %
+  T5     4     0    100.0 %
+Global : 0 deadline(s) ratee(s) sur 21 jobs -> reussite 100.0 %
+
+==================================================
+S3 - SURCHARGE (U = 1.10)
+Tache    C    T    D   C/T
+  T1    5   20   20  0.25
+  T3   50  100  100  0.50
+  T4   10   40   40  0.25
+  T5    5   50   10  0.10
+U = somme Ci/Ti = 1.10 | borne RM (n=4) = 0.757 | somme Ci/Di = 1.50 | hyperperiode = 200 ms
+
+--- RM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |1111144444 4444455555 1111133333 3333333333 1111144444|
+   50 |4444455555 1111133333 3333333333 1111144444 4444433333|
+  100 |1111155555 3333333333 1111144444 4444433333 1111133333|
+  150 |5555533333 1111144444 4444433333 1111133333 3333333333|
+  RATE : T3 lance a 0 ms, echeance 100 ms, fini a 140 ms
+  RATE : T5 lance a 0 ms, echeance 10 ms, fini a 20 ms
+  RATE : T3 lance a 100 ms, echeance 200 ms, pas fini a 200 ms
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     2      0.0 %
+  T4     5     0    100.0 %
+  T5     4     1     75.0 %
+Global : 3 deadline(s) ratee(s) sur 21 jobs -> reussite 85.7 %
+
+--- DM ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |5555511111 4444444444 1111133333 3333333333 1111144444|
+   50 |5555544444 1111133333 3333333333 1111144444 4444433333|
+  100 |5555511111 3333333333 1111144444 4444433333 1111133333|
+  150 |5555533333 1111144444 4444433333 1111133333 3333333333|
+  RATE : T3 lance a 0 ms, echeance 100 ms, fini a 140 ms
+  RATE : T3 lance a 100 ms, echeance 200 ms, pas fini a 200 ms
+Tache  jobs  rates  taux de reussite
+  T1    10     0    100.0 %
+  T3     2     2      0.0 %
+  T4     5     0    100.0 %
+  T5     4     0    100.0 %
+Global : 2 deadline(s) ratee(s) sur 21 jobs -> reussite 90.5 %
+
+--- EDF ---
+CPU (1 car = 1 ms, '.' = repos, chiffre = tache en cours) :
+    0 |5555511111 4444444444 1111133333 3333333333 1111144444|
+   50 |5555544444 1111133333 3333333333 3333333333 3333333333|
+  100 |1111155555 4444444444 1111111111 4444444444 1111133333|
+  150 |5555533333 1111133333 3333333333 3333333333 3333333333|
+  RATE : T1 lance a 80 ms, echeance 100 ms, fini a 105 ms
+  RATE : T1 lance a 100 ms, echeance 120 ms, fini a 125 ms
+  RATE : T3 lance a 100 ms, echeance 200 ms, pas fini a 200 ms
+  RATE : T4 lance a 160 ms, echeance 200 ms, pas fini a 200 ms
+  RATE : T1 lance a 180 ms, echeance 200 ms, pas fini a 200 ms
+Tache  jobs  rates  taux de reussite
+  T1    10     3     70.0 %
+  T3     2     1     50.0 %
+  T4     5     1     80.0 %
+  T5     4     0    100.0 %
+Global : 5 deadline(s) ratee(s) sur 21 jobs -> reussite 76.2 %
+
+==================================================
+RECAPITULATIF : deadlines ratees / jobs (taux de reussite)
+Scenario                                              RM            DM            EDF
+S0 - EXEMPLE MANUEL (U = 0.70, T5 avec D < T)      1/7    85.7%   0/7   100.0%   0/7   100.0%
+S1 - FAISABLE (U = 0.69)                           0/21  100.0%   0/21  100.0%   0/21  100.0%
+S2 - CRITIQUE (U = 0.90, T5 avec D < T)            1/21   95.2%   0/21  100.0%   0/21  100.0%
+S3 - SURCHARGE (U = 1.10)                          3/21   85.7%   2/21   90.5%   5/21   76.2%

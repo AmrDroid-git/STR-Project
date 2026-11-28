@@ -1,0 +1,28 @@
+=== VERIFICATION : ce simulateur redonne-t-il les resultats de m5_sched.c ? ===
+  S0  U=0.70  RM 1/7  DM 0/7  EDF 0/7   -> identique a m5_sched.c
+  S1  U=0.69  RM 0/21  DM 0/21  EDF 0/21   -> identique a m5_sched.c
+  S2  U=0.90  RM 1/21  DM 0/21  EDF 0/21   -> identique a m5_sched.c
+  S3  U=1.10  RM 3/21  DM 2/21  EDF 5/21   -> identique a m5_sched.c
+
+=== BALAYAGE 1 : on augmente le temps de calcul de T3 (IA) de 15 a 50 ms ===
+    T1(5,20,20)  T3(C3,100,100)  T4(10,40,40)  T5(5,50,10)   hyperperiode 200 ms
+ C3         |  U   | RM            | DM            | EDF           | taches en echec
+ C3 = 15    | 0.75 |  1/21   95.2% |  0/21  100.0% |  0/21  100.0% | RM: T5 x1 ; DM: - ; EDF: -
+ C3 = 20    | 0.80 |  1/21   95.2% |  0/21  100.0% |  0/21  100.0% | RM: T5 x1 ; DM: - ; EDF: -
+ C3 = 25    | 0.85 |  1/21   95.2% |  0/21  100.0% |  0/21  100.0% | RM: T5 x1 ; DM: - ; EDF: -
+ C3 = 30    | 0.90 |  1/21   95.2% |  0/21  100.0% |  0/21  100.0% | RM: T5 x1 ; DM: - ; EDF: -
+ C3 = 35    | 0.95 |  1/21   95.2% |  0/21  100.0% |  0/21  100.0% | RM: T5 x1 ; DM: - ; EDF: -
+ C3 = 40    | 1.00 |  2/21   90.5% |  1/21   95.2% |  0/21  100.0% | RM: T3 x1,T5 x1 ; DM: T3 x1 ; EDF: -
+ C3 = 45    | 1.05 |  3/21   85.7% |  2/21   90.5% |  2/21   90.5% | RM: T3 x2,T5 x1 ; DM: T3 x2 ; EDF: T1 x1,T4 x1
+ C3 = 50    | 1.10 |  3/21   85.7% |  2/21   90.5% |  5/21   76.2% | RM: T3 x2,T5 x1 ; DM: T3 x2 ; EDF: T1 x3,T3 x1,T4 x1
+
+=== BALAYAGE 2 : on rend les alertes T5 plus frequentes (periode de 50 a 10 ms) ===
+    T1(5,20,20)  T3(30,100,100)  T4(10,40,40)  T5(5,T5,10)   hyperperiode 200 ms
+ T5 periode |  U   | RM            | DM            | EDF           | taches en echec
+ T5 = 50    | 0.90 |  1/21   95.2% |  0/21  100.0% |  0/21  100.0% | RM: T5 x1 ; DM: - ; EDF: -
+ T5 = 40    | 0.93 |  5/22   77.3% |  0/22  100.0% |  0/22  100.0% | RM: T5 x5 ; DM: - ; EDF: -
+ T5 = 25    | 1.00 |  1/25   96.0% |  1/25   96.0% |  0/25  100.0% | RM: T3 x1 ; DM: T3 x1 ; EDF: -
+ T5 = 20    | 1.05 |  2/27   92.6% |  2/27   92.6% |  2/27   92.6% | RM: T3 x2 ; DM: T3 x2 ; EDF: T1 x1,T4 x1
+ T5 = 10    | 1.30 |  2/37   94.6% |  2/37   94.6% | 22/37   40.5% | RM: T3 x2 ; DM: T3 x2 ; EDF: T1 x6,T3 x2,T4 x3,T5 x11
+
+(ecrit : results/m5_sweep.csv)

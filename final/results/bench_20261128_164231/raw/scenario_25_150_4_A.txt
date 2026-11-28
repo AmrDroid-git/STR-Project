@@ -1,0 +1,67 @@
+[A] Noeud A (vols & portes) - connexion a B (port 5002) et C (port 5003) ...
+[A] Connecte. Pool de 3 threads W1..W3 pour l'allocation des portes.
+
+==================================================
+MODE SCENARIO : TU701 (evenements a 10h05, 10h06, 10h07, 10h08)
+==================================================
+10h05  TU701 (prevu 10h20, porte G12) est retarde de 25 min : 240 pax dont 35 en correspondance (vol 11h15)
+10h06  la porte G12 devient indisponible (HS)
+10h07  une file de securite de 150 personnes est detectee
+10h08  l'IA estime le risque de correspondance manquee
+Temps logique : 1 minute = 20 ms reelles. Journal affiche APRES la decision (mesures non faussees).
+
+--- PREUVE DE CONCURRENCE : 2 vols demandent une porte au meme instant (G12 HS, G15 et G18 libres) ---
+  SANS synchronisation        : 174 double(s) attribution(s) de la meme porte sur 200 essais
+  AVEC semaphore + mutex      :   0 double(s) attribution(s) de la meme porte sur 200 essais
+  => la synchronisation evite l'allocation incoherente
+
+>>> Demarrage : 4 threads (T_vol, T_porte, T_file, T_ia) + pool W1..W3. Les noeuds C, B et D travaillent des l'evenement.
+
+--- CHRONOLOGIE COMPLETE (A, B, C, D ; origine = 10h05) ---
+  heure | temps reel    | noeud / thread  | action
+  ------+---------------+-----------------+----------------------------------------------
+  10h05 |     +0.020 ms | A T_vol         | RETARD_VOL TU701 : retard 25 min, 240 pax dont 35 en correspondance (prochain vol 11h15) -> B
+  10h06 |    +20.000 ms | A T_porte       | mutex m_portes pris (sans attente) : G12 -> HS, reservation annulee pour TU701
+  10h06 |    +20.016 ms | A T_porte       | PORTE_HS G12 -> B (porte de repli plus eloignee : deplacement 16 min)
+  10h07 |    +40.010 ms | A T_file        | file de securite : 150 passagers detectes (30 pax/min -> attente 5 min) -> FILE_PAX -> B
+  10h08 |    +60.009 ms | A T_ia          | EVAL_RISQUE -> B : le modele IA est interroge avec tout le contexte du vol
+  10h08 |    +60.134 ms | B ia            | recoit EVAL_RISQUE (latence 0.125 ms) : inference du modele joblib
+  10h08 |    +60.384 ms | B ia            | risque estime = 99.4 % (inference 0.223 ms) -> RISQUE_IA -> C
+  10h08 |    +60.515 ms | C ordonnanceur  | recoit RISQUE_IA : 99.4 % -> URGENT, echeance 50 ms, politique ia
+  10h08 |    +60.744 ms | C ordonnanceur  | SELECTION de TU701 : DEMANDE_PORTE -> A et PRISE_EN_CHARGE -> D (en parallele)
+  10h08 |    +60.786 ms | A main          | recoit DEMANDE_PORTE (latence 0.038 ms) -> file de travaux
+  10h08 |    +60.798 ms | A W3            | prend la demande : recherche de porte (1.0 ms)
+  10h08 |    +60.811 ms | D main          | recoit PRISE_EN_CHARGE -> file de travaux
+  10h08 |    +60.824 ms | D W1            | prend le groupe de 35 passagers en correspondance
+  10h08 |    +60.828 ms | D W1            | sem_wait(sem_bus) : bus 1 obtenu (attente 0.004 ms)
+  10h08 |    +61.801 ms | A W3            | sem_trywait(sem_libres) : jeton obtenu (une porte libre est reservee pour moi)
+  10h08 |    +61.801 ms | A W3            | pthread_mutex_lock(m_portes) : obtenu sans attente -> DEBUT section critique
+  10h08 |    +62.002 ms | A W3            | FIN section critique : G15 reservee pour TU701 (G12 HS ignoree) ; sem_libres = 1
+  10h08 |    +62.113 ms | C ordonnanceur  | recoit PORTE_ATTRIBUEE (G15)
+  10h08 |    +62.829 ms | D W1            | trajet termine, bus 1 libere (sem_post) -> PAX_CONFIRME -> C
+  10h08 |    +62.919 ms | C ordonnanceur  | recoit PAX_CONFIRME (35 passagers)
+  10h08 |    +62.948 ms | C ordonnanceur  | DECISION_FINALE -> A, B, D : TU701 URGENT, risque 99.4 %, porte G15, 35 pax
+  10h08 |    +62.987 ms | A main          | DECISION_FINALE recue : etat COHERENT
+
+--- DECISION FINALE ---
+  Vol TU701 : risque de correspondance manquee 99.4 % -> URGENT
+  Porte choisie : G15 (G12 HS evitee) | passagers pris en charge : 35 (bus 1)
+  Pourquoi cette tache en premier : risque >= 70 % -> priorite URGENT (politique ia)
+
+--- TEMPS MESURES ---
+  Evenement initial (10h05) -> decision finale : 62.987 ms
+    dont scenario simule 10h05 -> 10h08       : 60.009 ms (3 min logiques x 20 ms)
+  REACTION du systeme (dernier evenement 10h08 -> decision) : 2.978 ms
+  Echeance URGENT : 50 ms -> RESPECTEE
+    (IA = decision rapide ; la garantie de l'echeance vient de l'ordonnancement, pas de l'IA)
+
+--- RESSOURCES PROTEGEES ---
+  Table des portes   : sem_libres (compteur = portes libres) + mutex m_portes
+                       acquisitions mutex : 2, contentions : 0, refus semaphore : 0
+  Bus des passagers  : sem_bus (compteur = 2 bus) + mutex m_bus (voir ETAT FINAL du noeud D)
+
+===== ETAT FINAL NOEUD A =====
+  decisions finales recues : 1
+  incoherences de porte    : 0
+  messages envoyes / recus : 5 / 2
+  (verifications 0 double attribution / 0 incoherence : voir le tableau ci-dessus)

@@ -1,0 +1,23 @@
+[C] Ordonnanceur (hub) en ecoute sur le port 5003 : attente de A, B et D ...
+[C] Noeud D connecte
+[C] Noeud B connecte
+[C] Noeud A connecte
+[C] Reseau pret. POLITIQUE : ia. Seuils : URGENT >= 70 % (50 ms), WARNING >= 40 % (100 ms), NORMAL (200 ms).
+[C] Fenetre : 4 vols traites en meme temps.
+[  +60.594 ms] C <- B  RISQUE_IA       id=B2    vol=TU701 risque=99.4 % inference=0.230 ms (lat 0.147 ms)
+             C : ORDONNANCEUR [politique ia] : 1 vol(s) pret(s), choisit TU701 : URGENT, risque 99.4 %, echeance 50 ms
+[  +60.827 ms] C -> A  DEMANDE_PORTE   id=C1    vol=TU701 niveau=URGENT
+[  +60.854 ms] C -> D  PRISE_EN_CHARGE id=C2    vol=TU701 niveau=URGENT pax_corr=35
+[  +62.199 ms] C <- A  PORTE_ATTRIBUEE id=A6    vol=TU701 porte=G15 (lat 0.096 ms)
+[  +62.961 ms] C <- D  PAX_CONFIRME    id=D2    vol=TU701 pax=35 statut=PRIS_EN_CHARGE (lat 0.038 ms)
+[  +62.994 ms] C -> A  DECISION_FINALE id=C3    vol=TU701 niveau=URGENT risque=99.4 % porte=G15 pax=35
+[  +63.033 ms] C -> B  DECISION_FINALE id=C4    vol=TU701 niveau=URGENT risque=99.4 % porte=G15 pax=35
+[  +63.065 ms] C -> D  DECISION_FINALE id=C5    vol=TU701 niveau=URGENT risque=99.4 % porte=G15 pax=35
+             C : ETAT TU701 -> URGENT, risque 99.4 %, G15, pax 35 : DECISION DIFFUSEE (+62.973 ms apres t0)
+
+===== ETAT FINAL NOEUD C (politique ia) =====
+  vols recus : 1 | decisions diffusees : 1 | non termines : 0
+  repartition : 1 URGENT, 0 WARNING, 0 NORMAL | file prete max : 1 vols
+  echeances manquees (mesure C, jusqu'a l'emission de la decision) :
+    URGENT 0/1 (>50 ms) | WARNING 0/0 (>100 ms) | NORMAL 0/0 (>200 ms)
+  messages envoyes / recus : 5 / 3

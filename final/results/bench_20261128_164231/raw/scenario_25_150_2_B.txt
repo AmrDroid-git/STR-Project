@@ -1,0 +1,18 @@
+[B] Modele : joblib modele_correspondance.joblib (charge en 1259.4 ms, 1er appel 0.21 ms)
+[B] Connexion a C (port 5003) ...
+[B] En ecoute sur le port 5002 : attente de A ...
+[B] A connecte. Pret (modele en memoire).
+[   +0.289 ms] B <- A  RETARD_VOL      id=A2    vol=TU701 retard=25 min pax_corr=35 restant=34 min (lat 0.206 ms)
+[  +20.124 ms] B <- A  PORTE_HS        id=A3    vol=TU701 porte=G12 HS -> deplacement=16 min (lat 0.114 ms)
+[  +40.116 ms] B <- A  FILE_PAX        id=A4    vol=TU701 file=150 pax -> securite=5 min (lat 0.107 ms)
+[  +60.120 ms] B <- A  EVAL_RISQUE     id=A5    vol=TU701 (evaluation avec tout le contexte) (lat 0.112 ms)
+[  +60.361 ms] B -> C  RISQUE_IA       id=B2    vol=TU701 risque=99.4 % inference=0.221 ms
+[  +63.123 ms] B <- C  DECISION_FINALE id=C4    vol=TU701 niveau=URGENT risque=99.4 % porte=G15 pax=35 (lat 0.150 ms)
+             B : ETAT TU701 -> URGENT, risque 99.4 %, G15, pax 35 : COHERENT
+
+===== ETAT FINAL NOEUD B =====
+  predictions effectuees   : 1
+  inference moy / max      : 0.221 / 0.221 ms
+  decisions finales recues : 1
+  incoherences             : 0
+  messages envoyes / recus : 1 / 5

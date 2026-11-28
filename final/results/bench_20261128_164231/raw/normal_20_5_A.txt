@@ -1,0 +1,45 @@
+[A] Noeud A (vols & portes) - connexion a B (port 5002) et C (port 5003) ...
+[A] Connecte. Pool de 3 threads W1..W3 pour l'allocation des portes.
+
+==================================================
+MODE NORMAL : 20 vols, arrivees espacees de 25 ms
+==================================================
+Portes : 27 (dont 2 HS au depart). Evenements envoyes sans journal ...
+20 decisions recues en 477.7 ms
+
+==================================================
+TABLEAU COMPARATIF : NORMAL
+==================================================
+ Critere                                        | NORMAL                        
+ -----------------------------------------------+--------------------------------
+ Vols / messages applicatifs                    | 20 / 180                      
+ Portes HS (initiales + pannes en rafale)       | 2 + 0                         
+ Duree totale (ms)                              | 477.7                         
+ Debit (vols/s)                                 | 42                            
+ Evenement -> decision moy / p95 / max (ms)     | 2.86 / 3.03 / 3.26            
+   URGENT moy / max (ms) (nb)                   | 2.92 / 3.26 (6)               
+   WARNING moy / max (ms) (nb)                  | 2.81 / 2.81 (1)               
+   NORMAL moy / max (ms) (nb)                   | 2.83 / 3.03 (13)              
+ Echeances URGENT tenues (< 50 ms)              | 6 / 6                         
+ Echeances WARNING tenues (< 100 ms)            | 1 / 1                         
+ Echeances NORMAL tenues (< 200 ms)             | 13 / 13                       
+ Mutex portes : acquisitions / contentions      | 20 / 0                        
+ Semaphore portes : refus (aucune porte libre)  | 0                             
+ Semaphore bus : attentes / attente moy (ms)    | 0 / 0.000                     
+ Attente dans la file de travaux A moy / max    | 0.011 / 0.030                 
+ Latence A>B moy / max (ms)                     | 0.13 / 0.32                   
+ Latence C>D moy / max (ms) (file d'attente D)  | 0.05 / 0.06                   
+ Inference IA moy / max (ms)                    | 0.178 / 0.301                 
+ Messages perdus (decisions manquantes)         | 0                             
+ Portes attribuees deux fois                    | 0                             
+ Incoherences de porte (table / vols)           | 0                             
+ Invariant : semaphore = portes libres          | OK                            
+
+ NORMAL : charge faible, pas de file d'attente dans C -> la priorite n'a pas d'effet (URGENT 2.92 ms, NORMAL 2.83 ms).
+ Priorite intelligente != garantie : sous surcharge des echeances NORMAL (voire URGENT) peuvent etre manquees.
+
+===== ETAT FINAL NOEUD A =====
+  decisions finales recues : 20
+  incoherences de porte    : 0
+  messages envoyes / recus : 40 / 40
+  (verifications 0 double attribution / 0 incoherence : voir le tableau ci-dessus)

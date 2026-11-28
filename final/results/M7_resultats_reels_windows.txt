@@ -1,0 +1,154 @@
+======================================================================
+MILESTONE 7 - COMPLETE QUICK SUMMARY (YOUR REAL FULL RUN)
+======================================================================
+
+1. VERDICT: IS MILESTONE 7 COMPLETE AND CORRECT?
+----------------------------------------------------------------------
+YES - 100% SUCCESS. Every requirement from the professor is validated.
+  - Command run  : ./node_a_vols.exe tout (Scenario TU701 + Stress Test)
+  - Total flights: 162 flights processed (1 + 1 + 10 + 50 + 100)
+  - Total msgs   : 1,458 sent = 1,458 received (0 messages lost)
+  - Consistency  : 0 inconsistencies across all 4 nodes (all COHERENT)
+  - Gates        : 0 double-booked gates (162 occupied, 349 free, P1 HS)
+  - Single-flight end-to-end time (TU701): 2.882 ms
+
+
+2. THE 4 NODES (WHO DOES WHAT)
+----------------------------------------------------------------------
+  - Node A (node_a_vols.exe)      : Detects delays & manages gates.
+  - Node B (node_b_ia.py)         : Runs real AI model (.joblib) in RAM.
+  - Node C (node_c_sched.exe)     : Central hub; prioritizes & coordinates.
+  - Node D (node_d_passagers.exe) : Handles connecting passenger groups.
+
+Architecture: 4 separate OS processes talking over real local TCP
+sockets (127.0.0.1, ports 5002 and 5003). Every message carries an
+unique id (A2, B2, C1...), event type, and hardware timestamp (ms).
+
+
+3. MODE 1: WHAT HAPPENED IN SCENARIO TU701 (STEP BY STEP)
+----------------------------------------------------------------------
+Situation:
+  TU701 delayed by 20 min, 240 pax (35 connecting), 39 min left,
+  16 min walk, 4 min security. Gate 1 is broken (HS).
+
+Your exact measured timeline:
+  [+0.002 ms] 1. A -> B (RETARD_VOL)
+                 Node A sends TU701 delay event to Node B.
+
+  [+0.092 ms] 2. Node B runs AI model (inference took 0.223 ms)
+                 Model predicts 87.0% missed-connection risk.
+
+  [+0.331 ms] 3. B -> C (RISQUE_IA)
+                 Node B sends the 87.0% risk score to scheduler C.
+
+  [+0.450 ms] 4. Node C prioritizes TU701
+                 Since 87.0% >= 70%, C classifies TU701 as URGENT.
+
+  [+0.678 ms] 5. C -> A (DEMANDE_PORTE)    AND
+  [+0.706 ms]    C -> D (PRISE_EN_CHARGE)
+                 C sends BOTH orders right away so A and D work IN
+                 PARALLEL:
+                   - A takes 1.000 ms, skips broken Gate 1, books Gate 2.
+                   - D takes 2.000 ms to take care of the 35 passengers.
+
+  [+1.777 ms] 6. A -> C (PORTE_ATTRIBUEE: Porte 2)
+  [+2.793 ms]    D -> C (PAX_CONFIRME: 35 pax)
+                 Both nodes confirm completion to C.
+
+  [+2.806 ms] 7. C -> A, B, D (DECISION_FINALE)
+                 C broadcasts the final state to all nodes so everyone
+                 agrees: TU701 = URGENT, 87.0%, Porte 2, 35 pax.
+
+  [+2.882 ms] Done! Node A receives the final decision.
+
+  -> Pure network sum (all 7 hops combined): only 0.457 ms!
+  -> Parallelism proof: A (1.0 ms) + D (2.0 ms) ran at the same time,
+     so total time was 2.882 ms instead of > 4 ms.
+
+
+4. MODE 2: WHAT HAPPENED IN THE STRESS TEST (1, 10, 50, 100 FLIGHTS)
+----------------------------------------------------------------------
+
+TABLEAU 1 : Throughput & End-to-End Time
+ Vols | Msgs  | Duree (ms) | Vols/s | Msgs/s | Bout-en-bout moy / max (ms) | Perdus
+    1 |     9 |        2.8 |    363 |   3263 |         2.76 / 2.76        | 0
+   10 |    90 |       21.0 |    477 |   4293 |        12.06 / 20.89       | 0
+   50 |   450 |      102.2 |    489 |   4402 |        52.16 / 101.80      | 0
+  100 |   900 |      205.0 |    488 |   4391 |       103.63 / 204.93      | 0
+
+  What this means (simple):
+  - Throughput maxes out around ~489 flights/sec (~4,400 msgs/sec).
+  - Why ~489? Because Node D takes 2.0 ms per flight (1000 / 2 = 500
+    flights/sec theoretical limit). Node D is the bottleneck.
+  - When flights double (50 -> 100), total duration and average wait
+    time also double (52.16 ms -> 103.63 ms) because flights queue up.
+  - Zero messages lost even at 900 messages in a burst.
+
+TABLEAU 2 : Latency per Hop, Average / Max (ms)
+ Vols | A>B          | B>C          | C>A          | C>D          | A>C          | D>C          | C>A fin      | inference B
+    1 |  0.07 / 0.07 |  0.05 / 0.05 |  0.06 / 0.06 |  0.05 / 0.05 |  0.04 / 0.04 |  0.06 / 0.06 |  0.04 / 0.04 | 0.192 / 0.192
+   10 |  0.53 / 0.84 |  0.10 / 0.20 |  0.75 / 2.41 |  4.58 / 5.81 |  0.07 / 0.30 |  0.05 / 0.07 |  0.36 / 2.03 | 0.066 / 0.158
+   50 |  1.90 / 3.52 |  0.06 / 0.27 |  0.18 / 2.52 |  5.54 / 5.82 |  0.05 / 0.23 |  0.06 / 0.14 |  0.14 / 2.17 | 0.052 / 0.161
+  100 |  4.50 / 8.00 |  0.70 / 2.53 |  0.11 / 3.04 |  5.66 / 6.12 |  0.09 / 2.13 |  0.09 / 2.09 |  0.07 / 0.59 | 0.059 / 0.493
+
+  What this means (simple):
+  - At 1 flight, every hop is tiny (~0.05 ms = pure local TCP speed).
+  - Under heavy load, A>B rises to 4.50 ms avg (8.00 ms max) because
+    100 events arrive at Node B all at once.
+  - C>D rises to ~5.66 ms avg (~6 ms max) and stops growing because C
+    limits active flights to MAX_EN_COURS = 4 (at most 3 flights wait
+    in D's queue: 3 x 2 ms = 6 ms).
+  - Fast hops (A>C, D>C, C>A fin) stay under 0.1 ms on average.
+  - AI inference stays super fast: 0.059 ms average (0.493 ms max).
+
+TABLEAU 3 : Average End-to-End Time by Priority Level (ms)
+ Vols | URGENT (nb)     | WARNING (nb)    | NORMAL (nb)
+    1 |    2.76 (  1)   |    0.00 (  0)   |    0.00 (  0)
+   10 |    7.92 (  4)   |    0.00 (  0)   |   14.82 (  6)
+   50 |   27.85 ( 26)   |   58.14 (  4)   |   82.55 ( 20)
+  100 |   59.76 ( 53)   |  120.95 (  7)   |  158.74 ( 40)
+
+  What this means (simple):
+  - Priority scheduling in Node C works!
+  - At 50 flights, URGENT finishes ~3.0x faster than NORMAL (27.85 vs 82.55 ms).
+  - At 100 flights, URGENT finishes ~2.7x faster than NORMAL (59.76 vs 158.74 ms).
+  - Note: priority protects urgent flights, but total time for all 100
+    flights stays the same (~205 ms) because total workload didn't shrink.
+
+
+5. FINAL PROOF OF CONSISTENCY & ZERO MESSAGE LOSS (162 FLIGHTS)
+----------------------------------------------------------------------
+  Node A : sent 324 / recv 324 | 162 decisions | 0 incoherences | 0 duplicate gates
+  Node B : sent 162 / recv 324 | 162 decisions | 0 incoherences | avg inf 0.059 ms
+  Node C : sent 810 / recv 486 | 162 decisions | 0 unfinished   | 85 URG / 11 WARN / 66 NORM
+  Node D : sent 162 / recv 324 | 162 decisions | 0 incoherences | 4,143 pax handled
+  --------------------------------------------------------------------
+  TOTAL  : sent 1,458 = recv 1,458 (exact 9 * 162 -> ZERO LOST)
+
+
+6. QUICK ANSWERS IF THE PROFESSOR ASKS YOU QUESTIONS
+----------------------------------------------------------------------
+  Q1: "Why did you keep Node B running as a persistent Python server?"
+  A1: Loading modele_correspondance.joblib takes ~1,031 ms ONCE at
+      startup, then every prediction takes only 0.059 ms on average.
+      Starting Python per flight would be thousands of times slower.
+
+  Q2: "Which node limits the system throughput under load?"
+  A2: Node D (passengers), because it takes 2.0 ms per group, capping
+      the whole system near 500 flights/sec (we measured 489 flights/sec).
+      To go faster, we would add multiple Node D workers in parallel.
+
+  Q3: "Why did C->D latency jump from 0.05 ms to 5.66 ms at 100 flights?"
+  A3: Not because TCP got slower, but because messages wait in Node D's
+      receive queue while D finishes earlier flights (queueing delay).
+
+  Q4: "What would change if the 4 nodes ran on 4 separate PCs?"
+  A4: Replace 127.0.0.1 with real IP addresses; TCP still works, but
+      network latency is higher and one-way timestamps (t_rx - ts)
+      would need synchronized clocks (or we would measure round-trip time).
+
+  Q5: "How do you guarantee no two flights get the same gate?"
+  A5: Only Node A owns the gate table and processes DEMANDE_PORTE one
+      at a time (serialized), then C broadcasts DECISION_FINALE so all
+      4 nodes verify they agree (0 inconsistencies, 0 duplicates).
+======================================================================
