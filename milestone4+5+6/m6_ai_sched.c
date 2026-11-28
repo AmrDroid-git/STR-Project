@@ -55,6 +55,26 @@ static double predict_risk(double retard, double nb_corr, double restant,
     return 1.0 / (1.0 + exp(-z));
 }
 
+
+// static double predict_risk(double retard, double nb_corr, double restant,
+//                            double deplac, double secu) {
+//     char cmd[256];
+//     snprintf(cmd, sizeof(cmd),
+//              "python infer_joblib.py %.2f %.2f %.2f %.2f %.2f",
+//              retard, nb_corr, restant, deplac, secu);
+
+//     FILE *fp = popen(cmd, "r");
+//     if (!fp) return 0.0;
+
+//     double prob = 0.0;
+//     if (fscanf(fp, "%lf", &prob) != 1) prob = 0.0;
+//     pclose(fp);
+//     return prob;
+// }
+
+
+
+
 static const char *niveau(double p) {
     if (p >= 0.70) return "URGENT";
     if (p >= 0.40) return "WARNING";

@@ -1,0 +1,12 @@
+cd milestone4+5+6
+
+# Milestone 4 : Synchronisation
+gcc -O0 -Wall -pthread m4_sans_sync.c -o m4_sans_sync && ./m4_sans_sync
+gcc -O0 -Wall -pthread m4_avec_sync.c -o m4_avec_sync && ./m4_avec_sync
+gcc -O0 -Wall -pthread m4_bus_sem.c   -o m4_bus_sem   && ./m4_bus_sem
+
+# Milestone 5 : Ordonnancement RM / DM / EDF
+gcc -O2 -Wall m5_sched.c -o m5_sched && ./m5_sched
+
+# Milestone 6 : Ordonnancement guidé par l'IA
+gcc -O2 -Wall m6_ai_sched.c -o m6_ai_sched -lm && ./m6_ai_sched

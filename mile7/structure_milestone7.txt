@@ -1,0 +1,151 @@
+==============================================================
+STRUCTURE DU MILESTONE 7 - A LIRE EN PREMIER
+Distribution et communication entre noeuds (MSYS2 / UCRT64)
+==============================================================
+
+--------------------------------------------------------------
+1. ARBORESCENCE DU DOSSIER milestone7/
+--------------------------------------------------------------
+milestone7/
+  |-- m7_protocol.h              header commun (sockets, horloge, messages)
+  |-- node_a_vols.c              noeud A : vols et portes
+  |-- node_b_ia.py               noeud B : IA (serveur Python persistant)
+  |-- node_c_sched.c             noeud C : ordonnanceur (hub)
+  |-- node_d_passagers.c         noeud D : passagers
+  |-- verif_modele.py            test du modele AVANT de lancer
+  |-- build.sh                   compile les 3 noeuds C
+  |-- modele_correspondance.joblib   <== VOTRE modele, A COPIER ICI
+                                       (meme dossier que node_b_ia.py)
+
+Apres compilation apparaissent :
+  node_a_vols.exe  node_c_sched.exe  node_d_passagers.exe
+
+Les 2 fichiers texte (Milestone7_AI_Smart_Airport.txt et celui-ci)
+se rangent a cote du dossier milestone7/, comme les Milestones 4 a 6.
+
+--------------------------------------------------------------
+2. ROLE DE CHAQUE FICHIER (1 ligne)
+--------------------------------------------------------------
+  m7_protocol.h        format des messages, horloge ms, sockets
+                       Winsock, lecture de lignes, journal differe
+  node_a_vols.c        envoie les retards a B, reserve les portes
+                       demandees par C, lance les 2 modes de test
+  node_b_ia.py         charge le .joblib UNE fois, predit le risque,
+                       l'envoie a C, verifie la decision finale
+  node_c_sched.c       recoit le risque, classe URGENT/WARNING/NORMAL,
+                       ordonnance, demande porte (A) et prise en
+                       charge (D) en parallele, diffuse la decision
+  node_d_passagers.c   prend en charge les passagers en
+                       correspondance, confirme a C
+  verif_modele.py      verifie le .joblib : risques et temps
+                       d'inference
+  build.sh             compile les 3 programmes C d'un coup
+
+--------------------------------------------------------------
+3. PREPARATION (une seule fois, terminal UCRT64)
+--------------------------------------------------------------
+  cd /c/chemin/vers/milestone7        (adapter le chemin)
+
+  Verifier les outils :
+    gcc --version
+    python --version
+
+  Modules Python necessaires pour le noeud B :
+    numpy, joblib, scikit-learn
+  Option 1 (Python de MSYS2) :
+    pacman -S mingw-w64-ucrt-x86_64-python-numpy \
+              mingw-w64-ucrt-x86_64-python-scikit-learn \
+              mingw-w64-ucrt-x86_64-python-joblib
+  Option 2 (recommandee si le modele a ete entraine ailleurs) :
+    lancer node_b_ia.py avec le MEME Python / la MEME version de
+    scikit-learn que pour l'entrainement (ex. Python Windows ou
+    Anaconda : "python node_b_ia.py" depuis ce Python). Seuls des
+    sockets locaux sont utilises : ca marche avec n'importe quel Python.
+
+  Compilation :
+    bash build.sh
+  ou a la main :
+    gcc -O2 -Wall node_a_vols.c      -o node_a_vols.exe      -lws2_32
+    gcc -O2 -Wall node_c_sched.c     -o node_c_sched.exe     -lws2_32
+    gcc -O2 -Wall node_d_passagers.c -o node_d_passagers.exe -lws2_32
+
+  Verifier le modele :
+    python verif_modele.py
+  -> doit afficher les risques ~20 %, ~65 %, ~87 % et "OK".
+
+--------------------------------------------------------------
+4. LANCEMENT : 4 TERMINAUX UCRT64, DANS CET ORDRE
+--------------------------------------------------------------
+Ouvrir 4 fenetres UCRT64, chacune dans milestone7/ :
+
+  Terminal 1 (C, ordonnanceur) :
+    ./node_c_sched.exe
+    -> attend A, B et D, puis affiche "Reseau pret"
+
+  Terminal 2 (B, IA) :
+    python node_b_ia.py
+    -> "Modele : joblib ... (charge en xx ms)" puis "Pret"
+
+  Terminal 3 (D, passagers) :
+    ./node_d_passagers.exe
+    -> "Connecte a C. En attente d'ordres."
+
+  Terminal 4 (A, vols) - EN DERNIER, c'est lui qui declenche :
+    ./node_a_vols.exe scenario        mode 1 : scenario TU701 detaille
+    ./node_a_vols.exe stress          mode 2 : 1, 10, 50, 100 vols
+    ./node_a_vols.exe stress 1 10 50 100 200     series au choix
+    ./node_a_vols.exe tout            scenario puis stress (defaut)
+
+A la fin d'un test, les 4 programmes affichent leur "ETAT FINAL"
+et se terminent. Pour refaire un test : relancer les 4 terminaux
+(C, B, D puis A).
+
+Secours sans fichier joblib (test uniquement) :
+    python node_b_ia.py --formule     (memes poids, formule directe)
+Autre emplacement du modele :
+    python node_b_ia.py --modele chemin/vers/modele.joblib
+
+--------------------------------------------------------------
+5. CE QU'IL FAUT VOIR
+--------------------------------------------------------------
+  Terminal 4 (A), mode scenario :
+    - la trace de chaque message avec sa latence
+    - "TRACE BOUT EN BOUT" : latence de chaque saut + temps total
+    - "ETAT FINAL NOEUD A" : incoherences = 0
+  Terminal 4 (A), mode stress :
+    - TABLEAU 1 : debit et bout-en-bout moyen / max
+    - TABLEAU 2 : latence par saut
+    - TABLEAU 3 : bout-en-bout selon URGENT / WARNING / NORMAL
+  Les 4 terminaux :
+    - "ETAT FINAL" avec "incoherences : 0"
+    - messages envoyes / recus : pour F vols, A = 2F / 2F,
+      B = F / 2F, C = 5F / 3F, D = F / 2F
+      (total envoye = total recu = 9F : aucun message perdu)
+
+--------------------------------------------------------------
+6. EN CAS DE PROBLEME
+--------------------------------------------------------------
+  "bind/listen impossible"      un ancien noeud tourne encore, ou le
+                                port 5002/5003 est pris : fermer les
+                                anciens terminaux (ou changer M7_PORT_B /
+                                M7_PORT_C dans m7_protocol.h ET PORT_B /
+                                PORT_C dans node_b_ia.py, puis recompiler)
+  "connexion impossible"        lancer C d'abord ; verifier que le
+                                noeud vise est bien demarre
+  "modele introuvable"          copier le .joblib dans milestone7/ ou
+                                utiliser --modele / --formule
+  erreur au chargement joblib   version de scikit-learn differente de
+                                celle de l'entrainement : utiliser le
+                                Python de l'entrainement (option 2)
+  undefined reference WSA...    oublier -lws2_32 a la compilation
+  "latence negative"            horloges differentes entre processus
+                                (voir Milestone7_AI_Smart_Airport.txt,
+                                section 3)
+  latences plus grandes que les valeurs du .txt
+                                normal si le PC est charge ou a peu de
+                                coeurs (les noeuds simulent leur calcul
+                                par attente active) : fermer les autres
+                                programmes, relancer
+  pare-feu Windows              les connexions sont locales (127.0.0.1) ;
+                                si une fenetre apparait, autoriser
+==============================================================

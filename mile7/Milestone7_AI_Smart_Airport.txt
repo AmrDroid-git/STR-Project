@@ -1,0 +1,286 @@
+==============================================================
+PROJET STR - AI SMART AIRPORT
+MILESTONE 7 : DISTRIBUTION ET COMMUNICATION ENTRE NOEUDS
+Problematique : Gestion intelligente des correspondances
+==============================================================
+Fichiers : voir structure_milestone7.txt (arborescence, commandes,
+ordre de lancement des 4 terminaux). Code dans milestone7/.
+Les valeurs chiffrees ci-dessous viennent d'une execution de test
+(Linux, 1 seul coeur) : elles montrent la FORME des resultats ;
+remplacez-les par vos mesures sous Windows pour le rapport.
+
+--------------------------------------------------------------
+1. ARCHITECTURE : 4 PROCESSUS INDEPENDANTS
+--------------------------------------------------------------
+ Noeud  Fichier              Role
+ -----  -------------------  ---------------------------------------
+ A      node_a_vols.c        Vols et portes : envoie les retards,
+                             reserve les portes, garde l'etat des portes
+ B      node_b_ia.py         IA : modele joblib charge UNE fois en RAM,
+                             predit le risque
+ C      node_c_sched.c       Ordonnanceur : classe, ordonne, decide,
+                             diffuse la decision finale (hub)
+ D      node_d_passagers.c   Passagers : prend en charge les groupes
+
+ Liaisons TCP locales (127.0.0.1), chacune en aller-retour :
+
+        A ----------> B          A -> B : port 5002 (B ecoute)
+        |             |
+        |             v          B, A et D se connectent au hub C
+        +-----------> C <------- D          (port 5003)
+                      ^
+                      +-- B
+
+ C est le hub : 3 connexions (A, B, D). Choix volontaire : un seul
+ point de decision et de suivi de l'etat global ; l'ordre de
+ lancement des noeuds est libre (reconnexion automatique).
+
+ Pourquoi Python pour B : le modele joblib est charge une fois au
+ demarrage (quelques centaines de ms) puis reste en memoire ; chaque
+ prediction ne coute que l'appel (~0.1 ms, mesure dans la sortie de B).
+ Lancer Python a chaque vol couterait des centaines de ms : impossible
+ avec une deadline de 200 ms.
+
+ Flux d'un vol (9 messages) :
+   1  A -> B   RETARD_VOL        evenement + caracteristiques
+   2  B -> C   RISQUE_IA         risque predit
+   3  C -> A   DEMANDE_PORTE     \  envoyes l'un apres l'autre,
+   4  C -> D   PRISE_EN_CHARGE   /  traites en parallele par A et D
+   5  A -> C   PORTE_ATTRIBUEE   porte reservee
+   6  D -> C   PAX_CONFIRME      groupe pris en charge
+   7-9 C -> A, B, D  DECISION_FINALE   meme decision pour tous
+
+--------------------------------------------------------------
+2. PROTOCOLE DE MESSAGES
+--------------------------------------------------------------
+Une ligne de texte par message, champs cle=valeur separes par ';' :
+
+ id=A2;type=RETARD_VOL;from=A;ts=123456.789;vol=TU701;retard=20;
+ nb_corr=35;restant=39;deplac=16;secu=4;porte=Porte 1;v=1;t0=123456.789
+
+Champs obligatoires de TOUT message :
+  id    identifiant unique (noeud + numero : A2, B1, C7 ...)
+  type  type d'evenement
+  from  noeud emetteur
+  ts    horodatage d'emission en ms (3 decimales = microseconde)
+Champs utiles :
+  vol, risque (0 a 1), porte, pax, niveau
+  t0    instant de l'evenement initial (sert au temps bout en bout)
+  v     1 = journal detaille, 0 = silencieux (stress)
+  lat_xx, t_inf, t_srv : latences et durees mesurees, transmises
+        jusqu'a la decision finale
+
+ Type              De -> a   Donnees principales
+ ----------------  --------  ----------------------------------------
+ HELLO             A,B,D->C  presentation au demarrage
+ RETARD_VOL        A -> B    vol, retard, nb_corr, restant, deplac, secu
+ RISQUE_IA         B -> C    vol, risque, t_inf (inference), lat_ab
+ DEMANDE_PORTE     C -> A    vol, niveau
+ PRISE_EN_CHARGE   C -> D    vol, niveau, pax
+ PORTE_ATTRIBUEE   A -> C    vol, porte, lat_ca, t_srv
+ PAX_CONFIRME      D -> C    vol, pax, statut, lat_cd, t_srv
+ DECISION_FINALE   C -> A,B,D  vol, niveau, risque, porte, pax + latences
+ FIN_TEST          A -> C -> B,D   fin du test, affichage de l'etat final
+
+Details techniques utiles pour le rapport :
+  - TCP_NODELAY active partout : chaque message part tout de suite
+    (sinon l'algorithme de Nagle ajoute des delais de plusieurs ms)
+  - messages delimites par '\\n' : un lecteur par socket reassemble les
+    lignes meme si TCP les coupe ou les groupe
+  - select() : chaque noeud surveille ses sockets sans attente active
+
+--------------------------------------------------------------
+3. MESURE DU TEMPS
+--------------------------------------------------------------
+Horloge : QueryPerformanceCounter (C) et time.perf_counter() (Python),
+en ms. Sous Windows c'est la meme horloge monotone pour tous les
+processus de la machine : les horodatages de A, B, C et D sont donc
+directement comparables.
+
+ Latence d'un saut = instant de reception - ts du message
+   (comprend le transport TCP ET l'attente dans la file du recepteur :
+    c'est ce qui augmente quand la charge augmente)
+ Temps bout en bout = reception de la DECISION_FINALE par A - t0
+ Debit = messages (9 par vol) / duree totale
+
+Les journaux sont memorises puis affiches APRES le traitement (apres
+la decision finale) : l'affichage console, parfois lent sous Windows,
+ne fausse pas les latences. Le mode stress n'affiche aucun journal.
+Si un noeud affiche "latence negative", les horloges ne sont pas
+communes (cas anormal : verifier la version de Python, relancer).
+
+--------------------------------------------------------------
+4. MODE 1 : SCENARIO UNIQUE TU701
+--------------------------------------------------------------
+Entree (conforme au PDF : 240 passagers dont 35 en correspondance,
+prevu 10:20, vol suivant 11:15) :
+  retard = 20 min, nb_corr = 35, restant = 39 min,
+  deplacement = 16 min, securite = 4 min, Porte 1 HS.
+Risque du modele : ~87 % -> URGENT.
+
+Deroulement attendu (valeurs de test) :
+
+  A -> B  RETARD_VOL            0.092 ms
+  B       inference (joblib)    1.362 ms   (~0.1 ms sur machine rapide)
+  B -> C  RISQUE_IA             0.084 ms
+  C -> A  DEMANDE_PORTE         2.111 ms   traitement A : 1.0 ms
+  C -> D  PRISE_EN_CHARGE       0.028 ms   traitement D : 2.0 ms
+  A -> C  PORTE_ATTRIBUEE       0.016 ms
+  D -> C  PAX_CONFIRME          0.032 ms
+  C -> A  DECISION_FINALE       0.259 ms
+  TEMPS TOTAL evenement -> decision : 5.249 ms
+
+Etat final identique partout :
+  TU701 -> URGENT, risque 87.0 %, Porte 2, pax 35 : COHERENT
+  (affiche par A, B, C et D)
+
+Lecture : une fois les traitements simules retires (A 1 ms, D 2 ms
+en parallele, C 0.2 ms), la communication elle-meme represente
+quelques dixiemes de ms ; l'inference IA est du meme ordre.
+(La latence C -> A de 2.1 ms vient du test sur 1 coeur : le noeud D
+occupait le processeur. Sur une machine a plusieurs coeurs elle
+retombe a quelques dixiemes de ms.)
+
+A observer : la CHRONOLOGIE affichee par C (temps depuis l'evenement
+initial pour chaque etape) et les 4 lignes "ETAT ... COHERENT".
+
+--------------------------------------------------------------
+5. MODE 2 : MONTEE EN CHARGE (1, 10, 50, 100 vols)
+--------------------------------------------------------------
+A envoie N vols en rafale (entrees variees, deterministes). Chaque
+vol genere 9 messages. C traite au plus 4 vols a la fois et choisit
+toujours le vol au risque le plus eleve parmi ceux en attente.
+
+TABLEAU 1 (valeurs de test) :
+ Vols | Msgs | Duree (ms) | Vols/s | Msgs/s | Bout-en-bout moy / max (ms)
+    1 |    9 |        4.2 |    238 |   2139 |   4.2 /   4.2
+   10 |   90 |       33.8 |    296 |   2661 |  22.7 /  33.1
+   50 |  450 |      168.2 |    297 |   2675 |  92.9 / 168.1
+  100 |  900 |      322.5 |    310 |   2791 | 172.2 / 322.4
+  0 message perdu dans toutes les series.
+
+TABLEAU 3 : bout-en-bout moyen selon la priorite (ms)
+ Vols | URGENT (nb)  | WARNING (nb) | NORMAL (nb)
+   50 |  55.0 (26)   | 102.4 (4)    | 140.3 (20)
+  100 |  99.6 (53)   | 193.2 (7)    | 264.6 (40)
+
+Interpretation pour le rapport :
+  1. Le debit se stabilise (~300 vols/s ici) : le systeme sature.
+     Le goulot est le noeud le plus lent : D traite 1 groupe en 2 ms
+     (maximum theorique 500 vols/s).
+  2. Le temps bout en bout moyen augmente presque proportionnellement
+     au nombre de vols : les vols attendent leur tour dans les files
+     (sockets et file de C). Pour N = 1 c'est le temps de traitement
+     seul ; pour N = 100 la majeure partie du temps est de l'attente.
+  3. La latence par saut (TABLEAU 2) augmente surtout aux sauts qui
+     precedent un noeud lent : A>B et C>D grossissent avec N, alors
+     que le transport TCP seul reste de l'ordre de la fraction de ms.
+     Le maximum est nettement plus grand que la moyenne : les derniers
+     messages de la rafale attendent le plus.
+  4. Lien avec le Milestone 6 : l'ordonnanceur de C traite d'abord les
+     vols URGENT. Le bout en bout moyen des URGENT est environ 2.6 fois
+     plus petit que celui des NORMAL. L'IA reduit le temps de reponse
+     des vols critiques, mais le temps total de traitement de
+     l'ensemble ne diminue pas (meme charge) : pas de garantie de
+     deadline sans analyse de charge (rappel du Milestone 6).
+  5. Si le nombre d'evenements double, le bout en bout moyen double a
+     peu pres (regime sature) : il faut limiter l'arrivee des vols ou
+     ajouter de la capacite (par ex. plusieurs noeuds D).
+
+--------------------------------------------------------------
+6. ETAT COHERENT ET AUCUN MESSAGE PERDU
+--------------------------------------------------------------
+Chaque noeud verifie la DECISION_FINALE contre son etat local :
+  A : la porte de la decision = la porte qu'il a reservee
+  B : le risque et le niveau = ceux qu'il a calcules
+  D : le nombre de passagers = celui qu'il a pris en charge
+  C : source de la decision (suit l'etat global de chaque vol)
+et affiche "incoherences : 0". A verifie aussi qu'aucune porte n'est
+attribuee deux fois (une seule file de traitement : les reservations
+sont serialisees, meme principe que le mutex du Milestone 4).
+
+Comptage des messages (hors HELLO / FIN_TEST), pour F vols :
+  Noeud   envoyes   recus
+  A       2F        2F
+  B       F         2F
+  C       5F        3F
+  D       F         2F
+  Total   9F        9F       -> envoyes = recus : rien de perdu
+Exemple de test (F = 161) : A 322/322, B 161/322, C 805/483,
+D 161/322 ; total 1449 / 1449.
+
+--------------------------------------------------------------
+7. CHANGEMENTS ET FICHIERS AJOUTES (a expliquer dans le rapport)
+--------------------------------------------------------------
+  - m7_protocol.h (demande) : evite de dupliquer le code de message,
+    d'horloge et de sockets dans les 3 programmes C. Sa branche POSIX
+    ne sert qu'aux tests sous Linux ; sous UCRT64 seule la branche
+    Winsock est compilee.
+  - node_b_ia.py : le modele reel (joblib) remplace la formule du
+    Milestone 6 (m6_ai_sched.c). Les poids sont identiques : memes
+    risques. Option --formule = formule directe (secours / test sans
+    joblib).
+  - verif_modele.py (ajoute) : verifie le .joblib et mesure l'inference
+    avant le test reparti.
+  - build.sh (ajoute) : compile les 3 noeuds en une commande.
+  - Hub C (choix) : C relie tout le monde ; les messages passent par
+    lui pour garder un etat global unique.
+  - Traitements simules : A 1 ms (porte), D 2 ms (groupe), C 0.2 ms
+    (decision), par attente active. Constantes SERVICE_*_MS dans les
+    fichiers .c : les remplacer par les durees mesurees au
+    Milestone 3 pour un modele plus realiste.
+  - Fenetre de C (MAX_EN_COURS = 4) : sans fenetre, tous les vols
+    seraient envoyes d'un coup a A et D, dans l'ordre d'arrivee, et la
+    priorite du risque n'aurait aucun effet.
+  - Pour le Milestone 8 : reprendre ces noeuds dans la demonstration
+    complete (threads T1 a T5 du Milestone 3 dans les noeuds,
+    semaphores du Milestone 4 si A traite les demandes dans plusieurs
+    threads).
+
+--------------------------------------------------------------
+8. LIMITES A MENTIONNER
+--------------------------------------------------------------
+  - Tout tourne sur une seule machine (127.0.0.1) : la latence reseau
+    reelle (Wi-Fi, WAN) est beaucoup plus grande.
+  - Les horodatages comparables entre processus supposent une seule
+    machine ; entre machines il faudrait synchroniser les horloges.
+  - Pas de reprise sur panne : si un noeud s'arrete, le test echoue.
+  - Pas de vieillissement dans la file de C : un vol NORMAL peut
+    attendre longtemps si des URGENT arrivent sans cesse.
+  - Les durees de traitement sont simulees ; l'attente active charge
+    le processeur et peut fausser les mesures sur une machine a peu
+    de coeurs.
+  - Mesures dependantes de la machine : lancer plusieurs fois et
+    donner moyenne et maximum.
+
+--------------------------------------------------------------
+9. CHECKLIST DE VALIDATION DU MILESTONE 7
+--------------------------------------------------------------
+[ ] 1. milestone7/ range comme dans structure_milestone7.txt, avec
+       modele_correspondance.joblib a cote de node_b_ia.py
+[ ] 2. verif_modele.py : risques ~20 / 65 / 87 % et inference mesuree
+[ ] 3. build.sh : 3 .exe compiles sans erreur
+[ ] 4. 4 terminaux lances dans l'ordre (C, B, D puis A)
+[ ] 5. Mode scenario : trace de chaque message avec latence par saut
+       et temps total bout en bout (capture des 4 terminaux)
+[ ] 6. Etat final identique sur A, B, C et D (TU701 : URGENT, ~87 %,
+       Porte 2, 35 passagers) et "incoherences : 0"
+[ ] 7. Mode stress 1, 10, 50, 100 vols : TABLEAUX 1, 2 et 3
+[ ] 8. Compteurs de messages : total envoye = total recu = 9F
+[ ] 9. Les tableaux sont commentes (saturation, attente dans les
+       files, effet de la priorite, ce qui se passe si les
+       evenements doublent)
+[ ] 10. Essai avec une serie plus grande (ex. 200 vols) ou en changeant
+        SERVICE_PAX_MS pour montrer un autre goulot
+[ ] 11. Mesures repetees (3 executions) et moyenne notee
+[ ] 12. Section de rapport : architecture, protocole, mesure du temps,
+        resultats, limites
+[ ] 13. Questions de demo : "Que se passe-t-il si D tombe ?" "Quel
+        noeud limite le debit ?" "Pourquoi Python reste-t-il lance ?"
+
+Livrables M7 : milestone7/ (code complet), structure_milestone7.txt,
+captures des 4 terminaux, tableaux de mesures, section de rapport.
+(Le PDF exige : noeuds echangeant des messages avec identifiant,
+type et horodatage, etat coherent du scenario, mesure du temps de
+communication, effet de l'augmentation du nombre de messages.)
+==============================================================
