@@ -1,0 +1,166 @@
+================================================================================
+AI SMART AIRPORT - YOUTUBE VIDEO PRESENTATION OUTLINE & TALKING POINTS
+================================================================================
+Goal: Explain the project clearly from scratch to your friends—what problem it
+solves, how it evolved through the milestones, how the 4 distributed nodes
+work together in code, and what the live demo proves.
+
+--------------------------------------------------------------------------------
+PART 1: HOOK & THE BIG IDEA (1 - 2 minutes)
+--------------------------------------------------------------------------------
+1. The Real-World Problem:
+   - Imagine you are on a plane (Flight TU701) that lands 30 minutes late.
+   - 35 passengers on board have a connecting flight in 25 minutes.
+   - At the same time, your assigned gate (G12) breaks down, and the airport
+     security line has 160 people waiting.
+   - If the airport reacts slowly, those 35 passengers miss their flight,
+     luggage has to be unloaded, and the airline loses money.
+
+2. Our Solution ("Edge + Cloud" Smart Airport):
+   - We built a distributed Real-Time System (Systeme Temps Reel) that detects
+     disruptions, predicts the risk of missed connections using AI, and
+     automatically rescues passengers in under 50 milliseconds (0.05 seconds!).
+   - Key Architecture Idea (Cloud vs. Edge):
+     * CLOUD (Offline): Slow work happens here before the flight—generating
+       data and training the Machine Learning model with no deadline.
+     * EDGE (At the Airport, Real-Time): Fast work happens here—4 separate
+       programs (Nodes A, B, C, D) talk over TCP sockets to make decisions
+       within strict real-time deadlines (50 ms for URGENT flights).
+
+--------------------------------------------------------------------------------
+PART 2: THE EVOLUTION - MILESTONES 2 TO 8 (2 - 3 minutes)
+--------------------------------------------------------------------------------
+Explain that we didn't build the whole airport at once—we built it step by step:
+
+- Milestone 2 (ai/ folder - The AI Brain):
+  * We generated a synthetic dataset of flights (delay, connecting passengers,
+    remaining time, walking distance, security wait) and trained a Logistic
+    Regression model saved as 'modele_correspondance.joblib'.
+  * Once loaded into RAM, it predicts missed-connection risk in ~0.07 ms.
+
+- Milestone 4 (sched/m4_*.c - Concurrency & Synchronization):
+  * Problem: What happens when 2 flights ask for a gate at the exact same
+    microsecond? Without locks, they both grab Gate G15 (200 conflicts out of
+    200 tries!).
+  * Solution: We added a Counting Semaphore (counts free gates) + a Mutex
+    (locks the gate table so only 1 thread edits it at a time) -> 0 conflicts!
+  * We also used a Counting Semaphore to share 2 shuttle buses among 3 agents.
+
+- Milestone 5 (sched/m5_sched.c & m5_sweep.py - Classic Real-Time Scheduling):
+  * We tested classic real-time algorithms: RM (Rate Monotonic), DM (Deadline
+    Monotonic), and EDF (Earliest Deadline First), increasing CPU load until
+    deadlines start breaking.
+
+- Milestone 6 (sched/m6_ai_sched.c - Smart Priority vs. Fixed Priority):
+  * Instead of static priorities, we let the AI risk score decide which flight
+    is URGENT (>= 70% risk -> 50 ms deadline), WARNING (40-70% -> 100 ms),
+    or NORMAL (< 40% -> 200 ms).
+
+- Milestone 7 & 8 (system/ folder - The Full Distributed System):
+  * We split the system into 4 independent processes communicating over TCP
+    sockets (127.0.0.1) using a custom 'key=value' protocol (m8_protocol.h)
+    and synchronized high-precision clocks to measure exact millisecond latencies.
+
+--------------------------------------------------------------------------------
+PART 3: HOW THE 4 NODES WORK TOGETHER (3 - 4 minutes)
+--------------------------------------------------------------------------------
+Show the architecture diagram and walk through the 5-step rescue loop:
+
+1. NODE A - Flights & Gates (node_a_vols.c | Multi-threaded C):
+   - Role: Detects airport events and manages boarding gates.
+   - How it works inside:
+     * 4 Event Threads wake up on schedule: T_vol (delay), T_porte (gate G12
+       breaks -> HS), T_file (security queue), and T_ia (asks B for risk).
+     * 3 Worker Threads (W1..W3) book gates using 'sem_libres' (semaphore) and
+       'm_portes' (mutex). If all gates are full, it uses non-blocking
+       'sem_trywait' so it never freezes—returning 'AUCUNE' (remote tarmac stand).
+
+2. NODE B - AI Prediction Server (node_b_ia.py | Single-threaded Python):
+   - Role: Keeps the flight's live context in memory and predicts risk.
+   - How it works inside:
+     * Loads 'modele_correspondance.joblib' ONCE at startup (~1 second) so
+       every prediction takes ~0.07 ms.
+     * Single-threaded with 'select()': processes messages one by one, so it
+       needs zero mutexes or semaphores.
+
+3. NODE C - Central Scheduler / Hub (node_c_sched.c | Single-threaded C):
+   - Role: The "brain/traffic controller" on port 5003. A, B, and D all
+     connect to C.
+   - How it works inside:
+     * Single-threaded with 'select()' (no mutexes needed).
+     * Classifies risk from B into URGENT (50 ms), WARNING (100 ms), or NORMAL
+       (200 ms).
+     * Sliding Window (MAX_EN_COURS = 4): Limits active rescues to 4 at a time
+       so priority scheduling actually works during a traffic burst.
+     * Picks the top-priority flight using the active policy (IA, EDF, or FIFO)
+       and sends orders to A and D IN PARALLEL.
+
+4. NODE D - Passengers & Shuttle Buses (node_d_passagers.c | Multi-threaded C):
+   - Role: Dispatches shuttle buses to transfer connecting passengers.
+   - How it works inside:
+     * 3 Agent Threads (W1..W3) compete for 2 Shuttle Buses ('sem_bus = 2' +
+       mutex 'm_bus').
+     * Why 3 agents for 2 buses? To create real contention—2 agents take the
+       buses while the 3rd waits safely on 'sem_wait(&sem_bus)'.
+     * Simulates a 2.0 ms bus transfer and replies 'PAX_CONFIRME' to C.
+
+5. Step 5 - Final Broadcast & Self-Audit (DECISION_FINALE):
+   - Once BOTH A (gate) and D (bus) reply, Node C broadcasts 'DECISION_FINALE'
+     to A, B, and D with all timestamps.
+   - Every node checks that its local state matches the final decision
+     (verifying 0 inconsistencies!).
+
+--------------------------------------------------------------------------------
+PART 4: WALKING THROUGH THE FOLDER STRUCTURE (1 minute)
+--------------------------------------------------------------------------------
+Briefly show your terminal / file explorer:
+- build_all.sh      -> Compiles all C programs into standalone Windows .exe files.
+- demo_finale.ps1   -> The PowerShell control panel that opens colored windows
+                       for C (blue), B (magenta), and D (green) and runs tests.
+- system/           -> The 4 main nodes (A, B, C, D), m8_protocol.h, and the
+                       trained .joblib AI model.
+- sched/            -> Earlier milestone proofs (M4 locks, M5 RM/DM/EDF, M6 AI).
+- ai/               -> Python scripts that generated data and trained the model.
+- bench.py & results/ -> Automated stress-test scripts and generated graphs.
+
+--------------------------------------------------------------------------------
+PART 5: LIVE DEMO & KEY NUMBERS TO SHOW ON SCREEN (3 - 4 minutes)
+--------------------------------------------------------------------------------
+Run 'demo_finale.ps1' and show these 3 highlights:
+
+1. Option 1 (Live Scenario - TU701):
+   - Enter 30 min delay and 160 people in security.
+   - Point out the Concurrency Proof: 200/200 errors without locks -> 0/200
+     errors with semaphore + mutex.
+   - Point out the Timeline: Total reaction from 10h08 (EVAL_RISQUE) to
+     DECISION_FINALE is ~3 ms (way below the 50 ms URGENT deadline!).
+   - Show that G12 (HS) was skipped, G15 was booked, and Bus 1 moved 35 pax.
+
+2. Option 2 (Normal vs. Surcharge Overload):
+   - Show that in NORMAL mode (20 spaced flights), there is no queue, so
+     URGENT and NORMAL flights both take ~2.9 ms.
+   - Show that in SURCHARGE mode (150 simultaneous flights + 11 gate failures),
+     the system handles ~982 flights/sec, and URGENT flights finish 3.8x
+     faster (~28 ms) than NORMAL flights (~105 ms).
+
+3. Option 4 (Policy Comparison: IA vs. EDF vs. FIFO on 150 burst flights):
+   - Show the final recap table on screen:
+     * FIFO (no priority): Only 21/50 URGENT deadlines met (42%) — bad!
+     * IA (highest risk first): 44/50 URGENT deadlines met (88%) — much better!
+     * EDF (earliest deadline first): 48/50 URGENT deadlines met (96%) — best!
+   - Key takeaway to explain: "Smart priority (IA/EDF) dramatically protects
+     urgent flights under overload, though under extreme bursts a few tail
+     deadlines can still slip because priority is not an infinite-capacity
+     guarantee."
+
+--------------------------------------------------------------------------------
+PART 6: CONCLUSION (30 seconds)
+--------------------------------------------------------------------------------
+- Wrap up with 3 takeaways:
+  1. Separating offline AI training (Cloud) from in-memory inference (Edge)
+     keeps AI predictions under 0.1 ms.
+  2. Mutexes and counting semaphores guarantee 0 data corruption and 0
+     double-booked gates even under heavy multi-threaded bursts.
+  3. Combining AI risk prediction with EDF/IA scheduling saves 96% of urgent
+     passenger connections during airport emergencies.
+================================================================================
