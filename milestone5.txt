@@ -1,0 +1,57 @@
+================================================================================
+DYNAMIC SCHEDULING (EDF) - PROJECT TASKS & REAL ORDERING EXAMPLE
+================================================================================
+
+1. THE TASKS DEFINED IN OUR PROJECT (NODE C)
+--------------------------------------------------------------------------------
+In our AI Smart Airport system, each incoming flight event is evaluated by
+the AI (Node B) and turned into a rescue task in Node C with a strict deadline:
+
+  * Task URGENT (AI Risk >= 70%)
+    - Action: Immediate backup gate allocation + urgent shuttle bus dispatch.
+    - Relative Deadline (D): 50 ms from arrival.
+
+  * Task WARNING (AI Risk 40% - 69%)
+    - Action: Priority gate reassignment and passenger transfer monitoring.
+    - Relative Deadline (D): 100 ms from arrival.
+
+  * Task NORMAL (AI Risk < 40%)
+    - Action: Standard gate and passenger confirmation.
+    - Relative Deadline (D): 200 ms from arrival.
+
+
+2. REAL EXAMPLE OF HOW DYNAMIC SCHEDULING (EDF) ORDERS THEM
+--------------------------------------------------------------------------------
+Instead of locking in a permanent rank, EDF (Earliest Deadline First) looks at
+the live clock and calculates each flight's exact finish timestamp:
+  Absolute Deadline = Arrival Time + Relative Deadline (D)
+
+Watch how Node C orders three flights arriving during a busy moment:
+
+  * At t = 0 ms: Flight A (NORMAL) arrives.
+    - Deadline = 0 + 200 ms = t = 200 ms.
+    - Queue: [Flight A (due at 200 ms)]
+    - Decision: Only Flight A is in the queue, so Node C starts processing it.
+
+  * At t = 10 ms: Flight B (URGENT) arrives.
+    - Deadline = 10 + 50 ms = t = 60 ms.
+    - Queue: [Flight A (due at 200 ms), Flight B (due at 60 ms)]
+    - Decision: Flight B's deadline (60 ms) is much closer than Flight A's
+      (200 ms), so Flight B jumps straight to the front of the queue!
+
+  * At t = 20 ms: Flight C (URGENT) arrives while Flight B is still running.
+    - Deadline = 20 + 50 ms = t = 70 ms.
+    - Queue: [Flight A (due at 200 ms), Flight C (due at 70 ms)]
+    - Decision: Flight B finishes first (due at 60 ms), then Node C picks
+      Flight C next (due at 70 ms) ahead of Flight A (due at 200 ms).
+
+  * Later (Starvation Protection):
+    - Imagine Flight A (NORMAL) has been waiting for 180 ms. Its deadline
+      (t = 200 ms) is now only 20 ms away!
+    - If a brand-new URGENT flight arrives at t = 180 ms (due at 180 + 50 =
+      230 ms), EDF dynamically puts Flight A FIRST because 200 ms < 230 ms.
+
+KEY TAKEAWAY FOR YOUR VIDEO:
+Dynamic scheduling does not just look at a label—it constantly checks the
+live countdown clock so no flight ever gets forgotten or misses its deadline.
+================================================================================

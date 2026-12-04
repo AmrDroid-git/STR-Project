@@ -40,7 +40,8 @@ Explain that we didn't build the whole airport at once—we built it step by ste
 
 - Milestone 4 (sched/m4_*.c - Concurrency & Synchronization):
   * Problem: What happens when 2 flights ask for a gate at the exact same
-    microsecond? Without locks, they both grab Gate G15 (200 conflicts out of
+    microsecond(of course they dont ask for the gate but the workers will ask.. but it could be that two workers ask for same gate because they are working in parallel)? 
+    Without locks, they both grab Gate G15 (200 conflicts out of
     200 tries!).
   * Solution: We added a Counting Semaphore (counts free gates) + a Mutex
     (locks the gate table so only 1 thread edits it at a time) -> 0 conflicts!
@@ -136,12 +137,18 @@ Run 'demo_finale.ps1' and show these 3 highlights:
      DECISION_FINALE is ~3 ms (way below the 50 ms URGENT deadline!).
    - Show that G12 (HS) was skipped, G15 was booked, and Bus 1 moved 35 pax.
 
+In Option 1, we test a single live flight end-to-end—so there are no other flights competing in the queue yet, and you can clearly watch how the AI scores it, assigns its 50 ms deadline, and locks a gate and bus. Next, when we run the multi-flight burst test, multiple flights arrive at the exact same millisecond, which is where EDF compares their deadlines and pushes the urgent ones to the front.
+
+
 2. Option 2 (Normal vs. Surcharge Overload):
    - Show that in NORMAL mode (20 spaced flights), there is no queue, so
      URGENT and NORMAL flights both take ~2.9 ms.
    - Show that in SURCHARGE mode (150 simultaneous flights + 11 gate failures),
      the system handles ~982 flights/sec, and URGENT flights finish 3.8x
      faster (~28 ms) than NORMAL flights (~105 ms).
+
+In Normal mode, 20 flights arrive spaced out, so there's no traffic jam and every flight finishes in about 2.9 milliseconds. In Surcharge mode, we slam the airport with 150 simultaneous flights and 11 broken gates—and here you see EDF in action: it pushes urgent flights to the front so they finish in 28 milliseconds, nearly four times faster than normal flights, without missing a single deadline.
+
 
 3. Option 4 (Policy Comparison: IA vs. EDF vs. FIFO on 150 burst flights):
    - Show the final recap table on screen:
@@ -164,3 +171,13 @@ PART 6: CONCLUSION (30 seconds)
   3. Combining AI risk prediction with EDF/IA scheduling saves 96% of urgent
      passenger connections during airport emergencies.
 ================================================================================
+
+
+
+
+chmod +x build_all.sh
+./build_all.sh
+
+.\demo_finale.ps1
+
+powershell.exe -ExecutionPolicy Bypass -File ./demo_finale.ps1
