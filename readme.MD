@@ -1,5 +1,27 @@
 # AI Smart Airport — Gestion intelligente des correspondances (STR, GL4)
 
+## Lancer l'interface web (démo) — en 4 commandes
+
+Dans un terminal **MSYS2 UCRT64**, depuis le dossier du projet :
+
+```bash
+cd UI
+pip install -r requirements.txt     # une seule fois
+bash build.sh                       # compile les nœuds C (une seule fois)
+python backend/server.py            # démarre le serveur
+```
+
+Puis ouvrir **http://127.0.0.1:8000** dans le navigateur (autre port : `python backend/server.py --port 8080`).
+
+Dans la page : cliquer sur **Scénario du professeur** (ou _Rafale_ / _Limite système_), puis **Démarrer la simulation**.
+L'onglet **Comparer les politiques** lance IA, EDF, DM, RM et FIFO sur la même charge.
+Pour arrêter : `Ctrl+C` dans le terminal. Si la page affiche des pastilles rouges, relancer `bash build.sh`
+(ou utiliser le bouton « Compiler les nœuds »).
+
+**Prérequis :** Python 3, gcc (MSYS2 UCRT64) et les paquets de `UI/requirements.txt`.
+
+---
+
 Système temps réel distribué qui protège les correspondances des passagers quand un vol est en retard.
 Quatre nœuds indépendants communiquent par sockets TCP (127.0.0.1) :
 
@@ -16,8 +38,9 @@ Quatre nœuds indépendants communiquent par sockets TCP (127.0.0.1) :
 PROJET/
 ├── UI/          Version avec interface web (pour la démo)
 ├── Sans_UI/     Version en ligne de commande (jalons, tests, rapport)
-├── old_steps/   Étapes intermédiaires du projet
-└── readme.MD    Ce fichier
+├── Rapport.pdf       Rapport du projet
+├── Presentation.pptx Présentation (avec la démo)
+└── readme.MD         Ce fichier
 ```
 
 ## Version avec interface web — `UI/` (démo)
@@ -36,16 +59,9 @@ UI/
 └── requirements.txt
 ```
 
-**Lancer (Windows, MSYS2 UCRT64) :**
+Lancement : voir tout en haut de ce fichier.
 
-1. `cd UI` puis `pip install -r requirements.txt`
-2. Compiler les nœuds : `bash build.sh` (ou bouton « Compiler les nœuds » dans la page).
-3. `python backend/server.py`
-4. Ouvrir http://127.0.0.1:8000 (autre port : `--port 8080`).
-
-Dans la page : choisir un préréglage (scénario du professeur, rafale de 150 vols, limite à 300 vols)
-ou régler à la main, puis **Démarrer**. L'onglet « Comparer les politiques » lance plusieurs politiques
-sur la même charge et compare les échéances tenues.
+Dans la page : choisir un préréglage ou régler à la main, puis **Démarrer**.
 
 Note : les nœuds s'exécutent réellement en quelques millisecondes ; la page rejoue ensuite les instants mesurés au ralenti.
 
