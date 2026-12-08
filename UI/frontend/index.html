@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Smart Airport - Simulation temps réel</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">✈ AI Smart Airport <small>Gestion intelligente des correspondances · système temps réel distribué</small></div>
+  <div class="pills">
+    <span class="pill" id="pill-build">nœuds C : …</span>
+    <span class="pill" id="pill-model">modèle IA : …</span>
+    <span class="pill" id="pill-deps">Python IA : …</span>
+  </div>
+</header>
+
+<div id="banner" class="banner hidden"></div>
+
+<main class="layout">
+
+  <!-- ===================== REGLAGES ===================== -->
+  <aside id="side" data-mode="scenario">
+    <div class="presets">
+      <button data-preset="prof">🎓 Scénario du professeur (retard 25 min, G12 HS, file 150)</button>
+      <button data-preset="rafale">⚡ Rafale de 150 vols</button>
+      <button data-preset="limite">🔥 Limite du système : 300 vols</button>
+    </div>
+
+    <section class="grp">
+      <h3>1 · Mode de simulation</h3>
+      <div class="seg" id="seg-mode">
+        <button data-v="scenario">Scénario TU701</button>
+        <button data-v="normal">Charge normale</button>
+        <button data-v="surcharge">Surcharge</button>
+      </div>
+      <p class="hint" id="mode-hint"></p>
+    </section>
+
+    <section class="grp">
+      <h3>2 · Ordonnancement (nœud C)</h3>
+      <div class="chips" id="chips-policy">
+        <button data-v="ia">IA</button>
+        <button data-v="edf">EDF</button>
+        <button data-v="dm">DM</button>
+        <button data-v="rm">RM</button>
+        <button data-v="fifo">FIFO</button>
+      </div>
+      <p class="hint" id="policy-hint"></p>
+    </section>
+
+    <section class="grp only-scn">
+      <h3>3 · Le vol TU701</h3>
+      <div id="f-scn"></div>
+    </section>
+
+    <section class="grp only-load">
+      <h3>3 · Flux de vols</h3>
+      <div id="f-load"></div>
+      <details><summary>Plages aléatoires des vols générés</summary><div id="f-ranges"></div></details>
+    </section>
+
+    <section class="grp">
+      <h3>4 · Le système</h3>
+      <div id="f-sys"></div>
+      <details>
+        <summary>Échéances, seuils de risque, périodes (RM)</summary>
+        <p class="hint">Échéances en ms (URGENT / WARNING / NORMAL)</p>
+        <div class="triple" id="l-dl">
+          <div><label>URGENT</label><input type="number" min="1" step="1" data-i="0"></div>
+          <div><label>WARNING</label><input type="number" min="1" step="1" data-i="1"></div>
+          <div><label>NORMAL</label><input type="number" min="1" step="1" data-i="2"></div>
+        </div>
+        <p class="hint">Seuils de risque IA (0 à 1)</p>
+        <div class="triple two" id="l-thr">
+          <div><label>URGENT ≥</label><input type="number" min="0" max="1" step="0.05" data-i="0"></div>
+          <div><label>WARNING ≥</label><input type="number" min="0" max="1" step="0.05" data-i="1"></div>
+        </div>
+        <p class="hint">Périodes des classes en ms (utilisées seulement par RM)</p>
+        <div class="triple" id="l-periods">
+          <div><label>URGENT</label><input type="number" min="1" step="1" data-i="0"></div>
+          <div><label>WARNING</label><input type="number" min="1" step="1" data-i="1"></div>
+          <div><label>NORMAL</label><input type="number" min="1" step="1" data-i="2"></div>
+        </div>
+      </details>
+    </section>
+
+    <section class="grp">
+      <h3>5 · Intelligence artificielle (nœud B)</h3>
+      <div class="field check"><label><input type="checkbox" id="c-formule"> Utiliser la formule (sans fichier joblib)</label></div>
+      <p class="hint">Par défaut : le modèle <code>modele_correspondance.joblib</code> chargé une seule fois en mémoire.</p>
+    </section>
+  </aside>
+
+  <!-- ===================== SIMULATION ===================== -->
+  <section id="stage">
+
+    <div class="controls">
+      <button id="btn-start" class="primary">▶ Démarrer la simulation</button>
+      <button id="btn-stop" class="danger" disabled>■ Arrêter</button>
+      <span class="sep"></span>
+      <button id="btn-pause" disabled>⏸ Pause</button>
+      <button id="btn-replay" disabled>⟲ Rejouer</button>
+      <label class="speed" title="La simulation réelle dure quelques millisecondes : on la ralentit pour la regarder.">
+        Ralenti ×<b id="speed-val">100</b>
+        <input id="speed" type="range" min="0" max="100" value="66">
+      </label>
+      <input id="scrub" type="range" min="0" max="1000" value="0" disabled title="Se déplacer dans la simulation">
+      <span id="status" class="status">Prêt.</span>
+    </div>
+
+    <div id="narrator" class="narrator">Réglez la simulation à gauche, puis cliquez sur « Démarrer la simulation ».</div>
+
+    <div class="kpis">
+      <div class="kpi"><span>Horloge du scénario</span><b id="k-clock">—</b><small id="k-clock2"></small></div>
+      <div class="kpi"><span>Vols décidés</span><b id="k-done">0</b><small id="k-done2"></small></div>
+      <div class="kpi"><span>File d’attente de C</span><b id="k-queue">0</b><small id="k-queue2"></small></div>
+      <div class="kpi" id="kpi-kept"><span>URGENT dans les temps</span><b id="k-kept">—</b><small id="k-kept2"></small></div>
+      <div class="kpi"><span>Événement → décision</span><b id="k-lat">—</b><small>ms</small></div>
+    </div>
+
+    <!-- Les 4 noeuds -->
+    <div id="board" class="board">
+      <svg class="links" id="links"></svg>
+      <div class="node" data-n="B">
+        <div class="node-head"><span class="badge">B</span><div><b>IA</b><small>Calcule le risque de correspondance ratée</small></div><span class="proc">node_b_ia.py</span></div>
+        <div class="chips2" id="chips-B"></div>
+        <div class="res" id="res-B"></div>
+        <div class="last" id="last-B">En attente…</div>
+      </div>
+      <div class="node" data-n="A">
+        <div class="node-head"><span class="badge">A</span><div><b>Vols &amp; portes</b><small>Source des événements · alloue les portes</small></div><span class="proc">node_a_vols</span></div>
+        <div class="chips2" id="chips-A"></div>
+        <div class="res" id="res-A"></div>
+        <div class="last" id="last-A">En attente…</div>
+      </div>
+      <div class="node" data-n="C">
+        <div class="node-head"><span class="badge">C</span><div><b>Ordonnanceur</b><small>Chef d’orchestre : décide et distribue</small></div><span class="proc">node_c_sched</span></div>
+        <div class="chips2" id="chips-C"></div>
+        <div class="qrow" id="qrow" title="Vols en attente, dans l'ordre où C va les servir"></div>
+        <div class="res" id="res-C"></div>
+        <div class="last" id="last-C">En attente…</div>
+      </div>
+      <div class="node" data-n="D">
+        <div class="node-head"><span class="badge">D</span><div><b>Passagers &amp; bus</b><small>Prend en charge les groupes de passagers</small></div><span class="proc">node_d_passagers</span></div>
+        <div class="chips2" id="chips-D"></div>
+        <div class="res" id="res-D"></div>
+        <div class="last" id="last-D">En attente…</div>
+      </div>
+      <canvas class="fx" id="fx"></canvas>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h4>Les threads dans le temps <small>chaque ligne = un thread · le trait vertical = l’instant affiché</small></h4>
+        <canvas id="gantt"></canvas>
+        <div class="legend">
+          <span><i style="background:var(--search)"></i>recherche de porte</span>
+          <span><i style="background:var(--wait)"></i>attente (mutex ou bus)</span>
+          <span><i style="background:var(--crit)"></i>section critique (mutex m_portes)</span>
+          <span><i style="background:var(--infer)"></i>inférence IA</span>
+          <span><i style="background:var(--decide)"></i>décision de C</span>
+          <span><i style="background:var(--ride)"></i>trajet du bus</span>
+          <span><i style="background:#fff"></i>événement</span>
+          <span>liseré du haut : <i style="background:var(--urgent)"></i>URGENT <i style="background:var(--warning)"></i>WARNING <i style="background:var(--normal)"></i>NORMAL</span>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="card">
+          <h4>Portes <small>table protégée par un sémaphore + un mutex</small></h4>
+          <div class="gates" id="gates"></div>
+          <div class="cnt" id="gate-cnt"></div>
+        </div>
+        <div class="card">
+          <h4>Bus <small>sémaphore compteur du nœud D</small></h4>
+          <div id="buses"></div>
+          <div class="cnt" id="bus-cnt"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <div class="tabbar" id="tabbar">
+        <button data-tab="journal" class="on">Chronologie</button>
+        <button data-tab="results">Résultats</button>
+        <button data-tab="compare">Comparer les politiques</button>
+        <button data-tab="console">Console des nœuds</button>
+      </div>
+      <div class="tabpane on" id="tab-journal"><div id="journal"><div class="empty">La chronologie s’affichera pendant la simulation.</div></div></div>
+      <div class="tabpane" id="tab-results"><div class="empty">Les résultats apparaîtront à la fin de la simulation.</div></div>
+      <div class="tabpane" id="tab-compare">
+        <p class="hint" style="margin-top:0">Lance la même charge de vols avec chaque politique d’ordonnancement et compare les échéances tenues. Utilise les réglages de gauche (en mode « Scénario », une surcharge de 150 vols est utilisée).</p>
+        <div id="cmp-pols"></div>
+        <div class="cmpbar">
+          <label>Répétitions : <select id="cmp-reps"><option>1</option><option>2</option><option selected>3</option><option>5</option></select></label>
+          <button class="btn go" id="cmp-go">▶ Lancer la comparaison</button>
+          <button class="btn" id="cmp-stop" disabled>■ Arrêter</button>
+          <span class="hint" id="cmp-info"></span>
+        </div>
+        <div class="progress"><i id="cmp-bar"></i></div>
+        <div id="cmp-out"></div>
+      </div>
+      <div class="tabpane" id="tab-console"><div id="console"><div class="empty">La sortie texte brute des 4 nœuds s’affichera ici.</div></div></div>
+    </div>
+
+  </section>
+</main>
+
+<script src="js/model.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/results.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
