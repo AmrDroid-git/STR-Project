@@ -47,7 +47,7 @@ const Results = {
         card('Vols traités', e.n + ' / ' + e.N, lost ? lost + ' perdu(s)' : 'aucun perdu', lost ? 'bad' : 'good') +
         card('Débit', fmt(e.debit, 0) + ' vols/s', 'durée réelle ' + fmt(e.duree, 0) + ' ms') +
         card('Réaction moyenne', fmt(e.e2e[0], 1) + ' ms', 'p95 ' + fmt(e.e2e[1], 1) + ' · max ' + fmt(e.e2e[2], 1)) +
-        card('File de C', 'max ' + e.q_max, 'moyenne ' + fmt(e.q_avg, 1)) +
+        card('Attente dans la file de C', 'moy. ' + fmt(e.q_avg, 1) + ' ms', 'max ' + fmt(e.q_max, 1) + ' ms') +
         card('Attente de bus', e.bus_att, 'moyenne ' + fmt(e.bus_wait_avg, 2) + ' ms') + '</div>';
       h += '<h5>Échéances par niveau</h5><table class="tbl"><tr><th>Niveau</th><th>Vols</th><th>Échéance</th><th>Moyenne</th><th>Max</th><th>Tenues</th><th></th></tr>' +
         e.lvl.map((l) => '<tr><td><i class="dot" style="background:' + LV_COLOR[l.name] + '"></i>' + l.name + '</td><td>' + l.n + '</td><td>' + fmt(l.dl, 0) + ' ms</td><td>' + fmt(l.avg, 1) + ' ms</td><td>' + fmt(l.max, 1) + ' ms</td><td>' +

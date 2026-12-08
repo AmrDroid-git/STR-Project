@@ -288,7 +288,7 @@ const Scene = {
     const cap = run.cfg.window || run.window;
     setHtml('res-A', 'sem_libres = <b>' + free + '</b> <span class="lock' + (locked ? ' on' : '') + '">m_portes ' + (locked ? '🔒 verrouillé' : '🔓 libre') + '</span> file de travaux : <b>' + qa + '</b>');
     setHtml('res-C', 'politique : <b>' + run.policy.toUpperCase() + '</b> &nbsp; en cours : <b>' + inflight + ' / ' + cap + '</b> &nbsp; en attente : <b>' + waiting.length + '</b>');
-    setHtml('res-D', 'sem_bus = <b>' + (run.buses - agentsBusy) + ' / ' + run.buses + '</b> bus libres &nbsp; file de travaux : <b>' + qd + '</b>');
+    setHtml('res-D', 'sem_bus = <b>' + Math.max(0, run.buses - agentsBusy) + ' / ' + run.buses + '</b> bus libres &nbsp; file de travaux : <b>' + qd + '</b>');
     const lastB = F.filter((f) => t >= f.b_rx).length;
     setHtml('res-B', 'inférences terminées : <b>' + infer + '</b>' + (lastB ? '' : ''));
 
@@ -318,7 +318,7 @@ const Scene = {
         el.querySelector('span').textContent = html; bar.style.width = pct + '%';
       }
     }
-    $('bus-cnt').innerHTML = 'sem_bus = <b>' + (run.buses - agentsBusy) + '</b> / ' + run.buses;
+    $('bus-cnt').innerHTML = 'sem_bus = <b>' + Math.max(0, run.buses - agentsBusy) + '</b> / ' + run.buses;
     this.sig.waitingN = waiting.length;
     this.sig.inflight = inflight;
   },

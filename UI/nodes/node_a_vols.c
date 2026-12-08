@@ -42,6 +42,7 @@ static double service_porte_ms = 1.0;     /* --service-ms : recherche de porte (
 static double ecart_normal = 25.0;        /* --ecart      : espacement des vols (mode normal)   */
 static double ecart_surch = 0.0;          /* --ecart      : 0 = rafale (surcharge)              */
 static int    nb_pannes = 12;             /* --pannes     : pannes de portes pendant la rafale  */
+static int    gates_opt = 0;              /* --gates      : nombre de portes (0 = automatique) */
 static int    hs_init_opt = -1;           /* --hs-init    : portes HS au depart (-1 = defaut du mode) */
 static unsigned seed_opt = 0;             /* --seed       : 0 = graine d'origine du mode        */
 static int    scn_corr = 35, scn_pax = 240, scn_marge = 59, scn_deplac = 8, scn_repli = 16;
@@ -915,7 +916,14 @@ static void run_charge(sock_t sB, sock_t sC, Reader *rC, int surcharge, int N) {
         gen_params(&p[i], surcharge ? "S" : "N", i);
         vol_declarer(p[i].vol, run_id);
     }
-    portes_init_charge(N + hs_init + (surcharge ? NB_PANNES_RAFALE : 0) + 5, hs_init);
+    {
+        int ng = N + hs_init + (surcharge ? NB_PANNES_RAFALE : 0) + 5;
+        if (gates_opt > 0) ng = gates_opt;
+        if (ng > MAX_PORTES) ng = MAX_PORTES;
+        if (hs_init > ng - 1) hs_init = ng - 1;
+        r->hs_init = hs_init;
+        portes_init_charge(ng, hs_init);
+    }
 
     printf("\n==================================================\n");
     printf("MODE %s : %d vols, %s\n", r->nom, N,
@@ -1060,6 +1068,7 @@ int main(int argc, char **argv) {
     nb_inj = opt_int(argc, argv, "--inj", nb_inj, 1, MAX_INJ);
     nb_pannes = opt_int(argc, argv, "--pannes", nb_pannes, 0, 30);
     hs_init_opt = opt_int(argc, argv, "--hs-init", hs_init_opt, -1, 20);
+    gates_opt = opt_int(argc, argv, "--gates", 0, 0, MAX_PORTES);
     service_porte_ms = opt_dbl(argc, argv, "--service-ms", service_porte_ms, 0.0, 50.0);
     seed_opt = (unsigned)opt_int(argc, argv, "--seed", 0, 0, 2000000000);
     {

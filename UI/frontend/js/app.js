@@ -28,8 +28,9 @@ const FIELDS = [
   ['n', 'Nombre de vols', 'f-load', 1, 450, 1, 'Événements de retard générés par le nœud A.', 'vols'],
   ['ecart', 'Espacement entre vols', 'f-load', 0, 200, 5, '0 = tous les vols d’un coup (rafale).', 'ms'],
   ['inj', 'Threads injecteurs', 'f-load', 1, 8, 1, 'Threads qui envoient les retards en parallèle.', '', null, 'surcharge'],
+  ['gates', 'Nombre de portes', 'f-load', 0, 300, 1, '0 = automatique (une porte libre pour chaque vol). Mettez moins de portes que de vols pour voir des vols sans porte.', ''],
   ['pannes', 'Pannes de portes pendant la rafale', 'f-load', 0, 30, 1, '', ''],
-  ['hs_init', 'Portes hors service au départ', 'f-load', 0, 20, 1, '', ''],
+  ['hs_init', 'Portes hors service au départ', 'f-load', 0, 20, 1, 'Portes déjà en panne au début de la simulation.', ''],
   ['seed', 'Graine aléatoire', 'f-load', 0, 99999, 1, '0 = graine d’origine (résultats reproductibles).', ''],
 
   ['retard_min', 'Retard min', 'f-ranges', 1, 55, 1, '', 'min'], ['retard_max', 'Retard max', 'f-ranges', 1, 55, 1, '', 'min'],
@@ -113,7 +114,7 @@ function refreshField(k) {
   const v = App.cfg[k];
   if (inp.type === 'checkbox') inp.checked = !!v; else { inp.value = v; }
   const out = $('v-' + k);
-  if (out) out.textContent = (f[5] < 1 ? fmt(v, 1) : v) + (f[7] ? ' ' + f[7] : '');
+  if (out) out.textContent = (k === 'gates' && !v ? 'auto' : (f[5] < 1 ? fmt(v, 1) : v)) + (f[7] ? ' ' + f[7] : '');
 }
 
 function refreshAll() {

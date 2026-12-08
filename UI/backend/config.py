@@ -33,6 +33,7 @@ SPEC = {
     "ecart":        (float, -1.0, -1.0, 1000.0),  # espacement entre vols (ms) ; -1 = defaut du mode
     "inj":          (int, 4, 1, 8),          # threads injecteurs (surcharge)
     "pannes":       (int, 12, 0, 30),        # pannes de portes pendant la rafale
+    "gates":        (int, 0, 0, 512),        # nombre de portes ; 0 = automatique (assez pour tous les vols)
     "hs_init":      (int, -1, -1, 20),       # portes HS au depart ; -1 = defaut du mode
     "seed":         (int, 0, 0, 2000000000), # graine des vols aleatoires ; 0 = graine d'origine
     "retard_min":   (int, 5, 1, 55),
@@ -118,7 +119,7 @@ def node_args(cfg):
               "--scn-gates", str(cfg["scn_gates"]), "--proof", str(cfg["proof"])]
     else:
         a += ["--n", str(cfg["n"]), "--inj", str(cfg["inj"]), "--pannes", str(cfg["pannes"]),
-              "--hs-init", str(cfg["hs_init"]), "--seed", str(cfg["seed"]),
+              "--hs-init", str(cfg["hs_init"]), "--gates", str(cfg["gates"]), "--seed", str(cfg["seed"]),
               "--retard-min", str(cfg["retard_min"]), "--retard-max", str(cfg["retard_max"]),
               "--corr-min", str(cfg["corr_min"]), "--corr-max", str(cfg["corr_max"]),
               "--file-min", str(cfg["file_min"]), "--file-max", str(cfg["file_max"])]
